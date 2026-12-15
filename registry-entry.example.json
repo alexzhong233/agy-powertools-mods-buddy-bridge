@@ -1,17 +1,17 @@
 {
-  "id": "agy-powertools-mods-codebuddy",
-  "name": "agy-powertools-mods-codebuddy",
+  "id": "agy-powertools-mods-buddy-bridge",
+  "name": "agy-powertools-mods-buddy-bridge",
   "author": "alexzhong233",
-  "repoUrl": "https://github.com/alexzhong233/agy-powertools-mods-codebuddy",
-  "releasesUrl": "https://github.com/alexzhong233/agy-powertools-mods-codebuddy/releases",
+  "repoUrl": "https://github.com/alexzhong233/agy-powertools-mods-buddy-bridge",
+  "releasesUrl": "https://github.com/alexzhong233/agy-powertools-mods-buddy-bridge/releases",
   "category": "extension",
   "summary": {
-    "zh-CN": "将本机 CodeBuddy CLI 接入 Powertools 原生子智能体后端适配器，并提供月度本地积分统计、CLI 状态与更新检查 Aux-Pane。",
-    "en": "Bridges local CodeBuddy CLI into Powertools native Subagent Adapter Protocol v1, plus a slim Aux-Pane for monthly credit tracking and update checks."
+    "zh-CN": "将本机 CodeBuddy 与 OpenCode CLI 接入 Powertools 原生子智能体后端适配器，并提供月度本地积分统计、Companion 额度查询、CLI 状态与更新检查 Aux-Pane。",
+    "en": "Bridges local CodeBuddy and OpenCode CLIs into Powertools native Subagent Adapter Protocol v1, plus a slim Aux-Pane for monthly credit tracking and update checks."
   },
   "riskNote": {
-    "zh-CN": "第三方独立维护伴生插件。注册 subagent-adapter.json 原生子智能体后端与 Aux-Pane Sidecar，仅在显式开启信任开关后调用本机 codebuddy CLI 并只读解析 ~/.codebuddy 本地记录；仅在手动点击检查更新时向 GitHub Releases API 发起只读请求，不自动下载或执行远端代码，不触碰 Antigravity OAuth 凭据，自身配置隔离存于 plugin_data/agy-powertools-mods-codebuddy。",
-    "en": "Independently maintained companion mod. Provides subagent-adapter.json and a slim Aux-Pane Sidecar, invokes only the user's local codebuddy CLI after explicit trust opt-in, and reads ~/.codebuddy logs in read-only mode; contacts the GitHub Releases API only on explicit manual update checks without downloading or executing remote code, never accesses Antigravity credentials, and scopes state to plugin_data/agy-powertools-mods-codebuddy."
+    "zh-CN": "第三方独立维护伴生插件。注册 subagent-adapter.json 原生子智能体后端与 Aux-Pane Sidecar，仅在显式开启信任开关后调用本机 codebuddy 与 opencode CLI 并只读解析 ~/.codebuddy 本地记录；仅在手动点击检查更新时向 GitHub Releases API 发起只读请求，不自动下载或执行远端代码，不触碰 Antigravity OAuth 凭据，自身配置隔离存于 plugin_data/agy-powertools-mods-buddy-bridge。",
+    "en": "Independently maintained companion mod. Provides subagent-adapter.json and a slim Aux-Pane Sidecar, invokes only the user's local codebuddy and opencode CLIs after explicit trust opt-in, and reads ~/.codebuddy logs in read-only mode; contacts the GitHub Releases API only on explicit manual update checks without downloading or executing remote code, never accesses Antigravity credentials, and scopes state to plugin_data/agy-powertools-mods-buddy-bridge."
   },
   "legacyCompatible": false,
   "recommendedNaming": "agy-powertools-mods-*"

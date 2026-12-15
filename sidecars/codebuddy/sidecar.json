@@ -8,19 +8,19 @@
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",
-  "display_name": "CodeBuddy",
+  "display_name": "Buddy Bridge",
   "description": "Local CodeBuddy CLI credit tracker, status monitor, and settings Aux-Pane.",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": false
   },
   "ui_config": {
-    "display_name": "CodeBuddy",
+    "display_name": "Buddy Bridge",
     "views": [
       {
         "path": "/",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
-        "title": "CodeBuddy"
+        "title": "Buddy Bridge"
       }
     ]
   }

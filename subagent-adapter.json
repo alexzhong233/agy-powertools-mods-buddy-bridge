@@ -1,19 +1,20 @@
 {
   "schemaVersion": 1,
-  "id": "codebuddy",
-  "displayName": "CodeBuddy CLI",
+  "id": "buddy-bridge",
+  "displayName": "Buddy Bridge (CodeBuddy / OpenCode)",
   "runtime": "node",
   "entry": "adapter.mjs",
-  "defaultModel": "",
+  "defaultModel": "codebuddy/default",
   "description": {
-    "zh-CN": "将本机 CodeBuddy CLI 接入 Powertools 原生子智能体面板与官方 MCP（四档权限与工作区越界守护）。",
-    "en": "Bridge local CodeBuddy CLI into Powertools native Subagents and official MCP (4-tier permissions & workspace boundary guard)."
+    "zh-CN": "将本机 CodeBuddy 与 OpenCode CLI 接入 Powertools 原生子智能体面板与官方 MCP（四档权限、工作区越界守护与安全守护），并提供 Companion 额度查询。",
+    "en": "Bridge local CodeBuddy and OpenCode CLIs into Powertools native Subagents and official MCP (4-tier permissions, workspace boundary guard, safety guard), with Companion quota support."
   },
   "capabilities": {
     "streaming": true,
     "resume": true,
     "images": false,
     "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
-    "permissions": ["read-only", "workspace-write", "workspace-exec", "full-access"]
+    "permissions": ["read-only", "workspace-write", "workspace-exec", "full-access"],
+    "quota": true
   }
 }

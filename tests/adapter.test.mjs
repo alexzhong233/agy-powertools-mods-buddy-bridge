@@ -66,16 +66,18 @@ test('subagent-adapter.json declares protocol v1, node entry, and capabilities',
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
 
   assert.equal(manifest.schemaVersion, 1);
-  assert.equal(manifest.id, 'codebuddy');
+  assert.equal(manifest.id, 'buddy-bridge');
+  assert.equal(manifest.displayName, 'Buddy Bridge (CodeBuddy / OpenCode)');
+  assert.equal(manifest.defaultModel, 'codebuddy/default');
   assert.equal(manifest.runtime, 'node');
   assert.equal(manifest.entry, 'adapter.mjs');
-  assert.equal(typeof manifest.displayName, 'string');
   assert.equal(existsSync(resolve(PROJECT_ROOT, manifest.entry)), true);
 
   const caps = manifest.capabilities;
   assert.equal(caps.streaming, true);
   assert.equal(caps.resume, true);
   assert.equal(caps.images, false);
+  assert.equal(caps.quota, true);
   assert.deepEqual(caps.efforts, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(caps.permissions, ['read-only', 'workspace-write', 'workspace-exec', 'full-access']);
 });

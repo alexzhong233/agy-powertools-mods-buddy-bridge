@@ -1,6 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -398,3 +398,32 @@ test('service close rejects subsequent launches', async () => {
   await assert.rejects(() => service.ask({ prompt: 'hello' }), error => error.code === 'service-closed');
 });
 
+
+test('resolveDataDir defaults to the renamed plugin data dir and migrates legacy settings', () => {
+  assert.equal(PLUGIN_ID, 'agy-powertools-mods-buddy-bridge');
+  const home = makeTempDir('migration-home');
+  const dataDir = resolveDataDir({}, home);
+  assert.equal(dataDir, join(resolve(home), '.gemini', 'config', 'plugin_data', 'agy-powertools-mods-buddy-bridge'));
+
+  const legacyDir = join(resolve(home), '.gemini', 'config', 'plugin_data', 'agy-powertools-mods-codebuddy');
+  mkdirSync(legacyDir, { recursive: true });
+  const legacyFile = join(legacyDir, 'settings.json');
+  writeFileSync(legacyFile, JSON.stringify({ monthlyCredits: 360, resetDay: 15, enabled: false, permissionCeiling: 'full-access' }));
+
+  const store = createSettingsStore(dataDir);
+  assert.equal(store.get().monthlyCredits, 360);
+  assert.equal(store.get().resetDay, 15);
+  assert.equal(store.get().enabled, false);
+  assert.equal(store.get().permissionCeiling, 'full-access');
+
+  const migratedFile = join(dataDir, 'settings.json');
+  assert.equal(readFileSync(migratedFile, 'utf8').includes('360'), true);
+  const persisted = JSON.parse(readFileSync(migratedFile, 'utf8'));
+  assert.equal(persisted.monthlyCredits, 360);
+  assert.equal(persisted.resetDay, 15);
+
+  // Existing new settings always win over legacy data.
+  writeFileSync(migratedFile, JSON.stringify({ monthlyCredits: 999, resetDay: 2 }));
+  assert.equal(createSettingsStore(dataDir).get().monthlyCredits, 999);
+  assert.equal(JSON.parse(readFileSync(legacyFile, 'utf8')).monthlyCredits, 360);
+});

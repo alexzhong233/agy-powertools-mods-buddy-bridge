@@ -2,12 +2,22 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+/** @author zhongzhaorui */
 import {
   detectCodebuddyBinary,
   listCodebuddyModels,
+  readCodebuddyLocalCredits,
   readCodebuddyLocalStorageMetadata,
+  resolveCodebuddyCycleBounds,
   runCodebuddyExec
 } from './lib/codebuddy-bridge.mjs';
+import {
+  listOpencodeModels,
+  normalizeOpencodeModel,
+  runOpencodeExec
+} from './lib/opencode-bridge.mjs';
+import { writeProbeCache } from './lib/probe-cache.mjs';
+import { checkSafetyGuard } from './lib/safety-guard.mjs';
 import { createSettingsStore, resolveDataDir } from './lib/settings.mjs';
 
 const PROBE_DETECT_TIMEOUT_MS = 1_500;
@@ -532,6 +542,172 @@ export function formatProbeResult(catalog) {
   };
 }
 
+function formatCodebuddyProbeModels(formatted) {
+  const models = [];
+  const seen = new Set();
+  const push = entry => {
+    if (!entry?.model || seen.has(entry.model)) return;
+    seen.add(entry.model);
+    models.push(entry);
+  };
+  push({
+    model: 'codebuddy/default',
+    displayName: 'CodeBuddy (default)',
+    supportedEfforts: [],
+    defaultEffort: ''
+  });
+  const rawModels = Array.isArray(formatted?.models) ? formatted.models : [];
+  for (const entry of rawModels) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawModel = cleanString(entry.model);
+    if (!rawModel || rawModel === 'default') continue;
+    const slug = rawModel.toLowerCase().startsWith('codebuddy/')
+      ? rawModel
+      : `codebuddy/${rawModel}`;
+    if (slug === 'codebuddy/default') continue;
+    push({
+      ...entry,
+      model: slug,
+      displayName: cleanString(entry.displayName) || rawModel
+    });
+  }
+  return models;
+}
+
+function formatOpencodeProbeModels(catalog) {
+  const models = [];
+  const seen = new Set();
+  const push = entry => {
+    if (!entry?.model || seen.has(entry.model)) return;
+    seen.add(entry.model);
+    models.push(entry);
+  };
+  push({
+    model: 'opencode/default',
+    displayName: 'OpenCode (default)',
+    supportedEfforts: [],
+    defaultEffort: ''
+  });
+  const rawModels = Array.isArray(catalog?.models) ? catalog.models : [];
+  for (const raw of rawModels) {
+    const candidate = typeof raw === 'string' ? raw : (raw?.model || raw?.id || '');
+    const slug = normalizeOpencodeModel(candidate);
+    if (!slug || slug === 'opencode/default') continue;
+    const displayName = typeof raw === 'object' && raw
+      ? (cleanString(raw.displayName || raw.name) || slug.slice('opencode/'.length))
+      : slug.slice('opencode/'.length);
+    const description = typeof raw === 'object' && raw ? cleanString(raw.description) : '';
+    const contextWindow = typeof raw === 'object' && raw ? toContextWindow(raw.contextWindow) : 0;
+    push({
+      model: slug,
+      displayName,
+      ...(description ? { description } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
+      supportedEfforts: [],
+      defaultEffort: ''
+    });
+  }
+  return models;
+}
+
+async function collectProbeCatalog({ env, home, force = true }) {
+  const [codebuddySettled, opencodeSettled] = await Promise.allSettled([
+    listCodebuddyModels({
+      force,
+      home,
+      env,
+      probeTimeoutMs: PROBE_DETECT_TIMEOUT_MS,
+      helpTimeoutMs: PROBE_HELP_TIMEOUT_MS
+    }),
+    listOpencodeModels({
+      force,
+      home,
+      env,
+      probeTimeoutMs: PROBE_DETECT_TIMEOUT_MS,
+      modelTimeoutMs: PROBE_HELP_TIMEOUT_MS
+    })
+  ]);
+
+  const codebuddyCatalog = codebuddySettled.status === 'fulfilled'
+    ? codebuddySettled.value
+    : { available: false, version: '', models: [], error: codebuddySettled.reason?.message || String(codebuddySettled.reason || '') };
+  const opencodeCatalog = opencodeSettled.status === 'fulfilled'
+    ? opencodeSettled.value
+    : { available: false, version: '', models: [], error: opencodeSettled.reason?.message || String(opencodeSettled.reason || '') };
+
+  const codebuddyAvailable = codebuddyCatalog?.available === true;
+  const opencodeAvailable = opencodeCatalog?.available === true;
+  const models = [];
+  const seen = new Set();
+  const addModels = entries => {
+    for (const entry of entries) {
+      if (!entry?.model || seen.has(entry.model)) continue;
+      seen.add(entry.model);
+      models.push(entry);
+    }
+  };
+
+  let codebuddyFormatted = null;
+  if (codebuddyAvailable) {
+    codebuddyFormatted = formatProbeResult(codebuddyCatalog);
+    if (codebuddyFormatted.available === true) {
+      addModels(formatCodebuddyProbeModels(codebuddyFormatted));
+    }
+  }
+  if (opencodeAvailable) {
+    addModels(formatOpencodeProbeModels(opencodeCatalog));
+  }
+
+  const available = codebuddyAvailable || opencodeAvailable;
+  const errors = [codebuddyCatalog?.error, opencodeCatalog?.error]
+    .map(value => cleanLabel(redactSecrets(value), 300))
+    .filter(Boolean);
+
+  const payload = available
+    ? {
+        available: true,
+        version: cleanString(codebuddyAvailable ? codebuddyCatalog.version : opencodeCatalog.version),
+        defaultModel: codebuddyAvailable ? 'codebuddy/default' : 'opencode/default',
+        defaultEffort: codebuddyAvailable ? cleanString(codebuddyFormatted?.defaultEffort) : '',
+        models
+      }
+    : unavailableProbe(errors.join('; '));
+
+  return {
+    payload,
+    backends: {
+      codebuddy: {
+        available: codebuddyAvailable,
+        version: cleanString(codebuddyCatalog?.version)
+      },
+      opencode: {
+        available: opencodeAvailable,
+        version: cleanString(opencodeCatalog?.version)
+      }
+    }
+  };
+}
+
+async function writeProbeCacheBestEffort(env, home, payload, backends) {
+  try {
+    const dataDir = resolveDataDir(env, home);
+    writeProbeCache(dataDir, payload, { backends });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshProbeCacheForEnv(env, home) {
+  try {
+    const { payload, backends } = await collectProbeCatalog({ env, home, force: true });
+    const dataDir = resolveDataDir(env, home);
+    writeProbeCache(dataDir, payload, { backends });
+  } catch {
+    // Cache refresh is best-effort and must not fail an otherwise successful run.
+  }
+}
+
 /** Execute the protocol probe action and optionally write its single-line JSON result. */
 export async function runProbeAction(arg = {}, extra = {}) {
   const context = toProbeContext(arg, extra);
@@ -540,14 +716,9 @@ export async function runProbeAction(arg = {}, extra = {}) {
 
   let payload;
   try {
-    const catalog = await listCodebuddyModels({
-      force: true,
-      home,
-      env,
-      probeTimeoutMs: PROBE_DETECT_TIMEOUT_MS,
-      helpTimeoutMs: PROBE_HELP_TIMEOUT_MS
-    });
-    payload = formatProbeResult(catalog);
+    const probed = await collectProbeCatalog({ env, home, force: true });
+    payload = probed.payload;
+    await writeProbeCacheBestEffort(env, home, payload, probed.backends);
   } catch (error) {
     payload = unavailableProbe(error?.message || error);
   }
@@ -556,7 +727,63 @@ export async function runProbeAction(arg = {}, extra = {}) {
   return payload;
 }
 
-/** Execute the protocol run action, translating CodeBuddy snapshots into NDJSON events. */
+function roundQuota(value, digits = 2) {
+  const factor = 10 ** digits;
+  return Math.round(Number(value || 0) * factor) / factor;
+}
+
+/** Execute the Companion `quota` action, emitting a single-line JSON quota payload. */
+export async function runQuotaAction(arg = {}, extra = {}) {
+  const context = toProbeContext(arg, extra);
+  const env = context.env && typeof context.env === 'object' ? context.env : process.env;
+  const home = context.home;
+  const dataDir = resolveDataDir(env, home);
+
+  let settings;
+  try {
+    settings = createSettingsStore(dataDir).get();
+  } catch {
+    settings = { monthlyCredits: 0, resetDay: 1 };
+  }
+
+  const resetDay = Number.isFinite(Number(settings.resetDay)) ? Number(settings.resetDay) : 1;
+  const totalCredits = roundQuota(Math.max(0, Number(settings.monthlyCredits) || 0));
+  let credits = null;
+  try {
+    credits = readCodebuddyLocalCredits({ home, env, resetDay });
+  } catch {
+    credits = null;
+  }
+  const usedCredits = roundQuota(Math.max(0, Number(credits?.monthCredits) || 0));
+  const remainingFraction = totalCredits > 0
+    ? roundQuota(Math.min(1, Math.max(0, (totalCredits - usedCredits) / totalCredits)))
+    : 0;
+  const resetsAt = Number.isFinite(Number(credits?.resetsAt)) && Number(credits.resetsAt) > 0
+    ? Math.floor(Number(credits.resetsAt))
+    : resolveCodebuddyCycleBounds(Date.now(), resetDay).resetsAt;
+  const tone = remainingFraction <= 0.1 ? 'critical' : (remainingFraction <= 0.5 ? 'warning' : 'ok');
+  const payload = {
+    available: true,
+    label: 'CodeBuddy',
+    pills: [{
+      id: 'monthly',
+      window: 'monthly',
+      label: '月',
+      labelEn: 'mo',
+      remainingFraction,
+      usedCredits,
+      totalCredits,
+      resetsAt,
+      detail: `已用 ${usedCredits} / ${totalCredits} credits`,
+      tone
+    }]
+  };
+
+  if (context.stdout) writeJsonLine(context.stdout, payload);
+  return payload;
+}
+
+/** Execute the protocol run action, routing to CodeBuddy or OpenCode backends. */
 export async function runExecAction(request = {}, context = {}) {
   const normalized = toExecArgs(request, context);
   const req = normalized.request;
@@ -604,12 +831,60 @@ export async function runExecAction(request = {}, context = {}) {
     }
     if (controller.signal.aborted) throw abortError(controller.signal.reason);
 
+    const cwd = cleanString(req.cwd) || process.cwd();
+    const promptSafety = checkSafetyGuard({ prompt: req.prompt, path: cwd, cwd, home });
+    if (!promptSafety.allowed) {
+      throw codedError(promptSafety.code, promptSafety.reason);
+    }
+
     let settings = {};
     try {
       settings = readPluginSettings(env, home);
     } catch {
       settings = {};
     }
+
+    const requestModel = cleanString(req.model);
+    const lowerRequestModel = requestModel.toLowerCase();
+    const useOpencode = lowerRequestModel === 'opencode' || lowerRequestModel.startsWith('opencode/');
+
+    if (useOpencode) {
+      const result = await runOpencodeExec({
+        prompt: req.prompt,
+        systemPrompt: cleanString(req.systemPrompt),
+        cwd,
+        permission: cleanString(req.permission) || 'read-only',
+        model: requestModel,
+        sessionId: ephemeral ? '' : cleanString(req.sessionId),
+        ephemeral,
+        signal: controller.signal,
+        emit: event => {
+          try {
+            emit(event);
+          } catch {
+            // Ignore a broken stdout during event emission.
+          }
+        },
+        home,
+        env
+      });
+      if (result?.ok === false) {
+        const error = {
+          code: result.code || 'opencode-exec-failed',
+          message: result.error || 'OpenCode execution failed'
+        };
+        return { ok: false, result, error };
+      }
+      await refreshProbeCacheForEnv(env, home);
+      return { ok: true, result };
+    }
+
+    let model = requestModel;
+    if (model.toLowerCase().startsWith('codebuddy/')) {
+      model = model.slice('codebuddy/'.length);
+    }
+    if (model.toLowerCase() === 'default') model = '';
+    if (model.toLowerCase() === 'codebuddy') model = '';
 
     const detected = await detectCodebuddyBinary({
       home,
@@ -619,9 +894,6 @@ export async function runExecAction(request = {}, context = {}) {
     if (!detected?.available || !detected.path) {
       throw codedError('codebuddy-unavailable', 'CodeBuddy CLI was not found on this machine');
     }
-
-    const requestModel = cleanString(req.model);
-    const model = requestModel && requestModel !== 'default' ? requestModel : '';
 
     const requestedEffort = cleanString(req.reasoningEffort);
     const reasoningEffort = requestedEffort && requestedEffort.toLowerCase() !== 'none'
@@ -641,7 +913,7 @@ export async function runExecAction(request = {}, context = {}) {
       fromPath: Boolean(detected.fromPath),
       prompt: req.prompt,
       systemPrompt: cleanString(req.systemPrompt),
-      cwd: cleanString(req.cwd) || process.cwd(),
+      cwd,
       permission: cleanString(req.permission) || 'read-only',
       model,
       reasoningEffort,
@@ -665,6 +937,7 @@ export async function runExecAction(request = {}, context = {}) {
     }
 
     translator.done(result);
+    await refreshProbeCacheForEnv(env, home);
     return { ok: true, result };
   } catch (error) {
     translator.fail(error);
@@ -694,10 +967,15 @@ export async function handleAdapterRequest(request = {}, context = {}) {
     return { action: 'run', exitCode: outcome.ok ? 0 : 1, ...outcome };
   }
 
+  if (action === 'quota') {
+    const payload = await runQuotaAction({ ...ctx, request: req, stdout });
+    return { action: 'quota', exitCode: 0, payload };
+  }
+
   writeJsonLine(stdout, {
     type: 'error',
     code: 'invalid-action',
-    message: 'Expected adapter action "probe" or "run"'
+    message: 'Expected adapter action "probe", "run" or "quota"'
   });
   return { action, exitCode: 1 };
 }

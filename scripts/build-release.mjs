@@ -1,9 +1,11 @@
-import { spawnSync } from 'node:child_process';
+/**
+ * @author zhongzhaorui
+ */
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 import { atomicWriteFile } from '../lib/atomic-fs.mjs';
 import { PLUGIN_ID } from '../lib/lifecycle.mjs';
 
@@ -19,9 +21,12 @@ const REQUIRED_FILES = [
   'assets/logo.svg',
   'lib/atomic-fs.mjs',
   'lib/lifecycle.mjs',
+  'lib/safety-guard.mjs',
+  'lib/probe-cache.mjs',
   'lib/settings.mjs',
   'lib/session-store.mjs',
   'lib/codebuddy-bridge.mjs',
+  'lib/opencode-bridge.mjs',
   'lib/codebuddy-service.mjs',
   'lib/sidecar-ui.mjs',
   'lib/worker-process.mjs',
@@ -106,50 +111,110 @@ function buildTarGz(files) {
   return gzipSync(Buffer.concat(chunks), { level: 9, mtime: 0 });
 }
 
-function findCommand(candidates) {
-  for (const cmd of candidates) {
-    try {
-      const result = spawnSync(cmd, ['--version'], { stdio: 'ignore' });
-      if (!result.error && result.status === 0) return cmd;
-    } catch {
-      // Try the next candidate.
+// --- Pure Node ZIP writer (store/deflate, UTF-8 names, no external tools) ---
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let value = i;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
     }
+    table[i] = value >>> 0;
   }
-  return null;
+  return table;
+})();
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buffer.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
 }
 
-function psQuote(value) {
-  return `'${String(value).replaceAll("'", "''")}'`;
+function dosDateTime(mtimeMs) {
+  const date = new Date(Number.isFinite(mtimeMs) ? mtimeMs : Date.now());
+  const year = Math.max(1980, date.getUTCFullYear());
+  const dosTime = ((date.getUTCHours() & 0x1f) << 11)
+    | ((date.getUTCMinutes() & 0x3f) << 5)
+    | Math.floor(date.getUTCSeconds() / 2);
+  const dosDate = (((year - 1980) & 0x7f) << 9)
+    | (((date.getUTCMonth() + 1) & 0x0f) << 5)
+    | (date.getUTCDate() & 0x1f);
+  return { dosTime, dosDate };
 }
 
-function createZip(files, zipPath) {
-  const stage = join(DIST, `.stage-${process.pid}`);
-  rmSync(stage, { recursive: true, force: true });
-  try {
-    for (const file of files) {
-      const dest = join(stage, file.rel);
-      mkdirSync(dirname(dest), { recursive: true });
-      atomicWriteFile(dest, readFileSync(file.abs));
-    }
-    const candidates = process.platform === 'win32'
-      ? ['powershell.exe', 'pwsh.exe', 'zip']
-      : ['zip', 'powershell.exe', 'pwsh.exe'];
-    const tool = findCommand(candidates);
-    if (!tool) return { created: false, reason: 'no zip tool available' };
-    let result;
-    if (/^(powershell|pwsh)/i.test(basename(tool))) {
-      const command = `Compress-Archive -Path (Join-Path -Path ${psQuote(stage)} -ChildPath '*') -DestinationPath ${psQuote(zipPath)} -Force`;
-      result = spawnSync(tool, ['-NoProfile', '-NonInteractive', '-Command', command], { stdio: 'ignore' });
-    } else {
-      result = spawnSync(tool, ['-q', '-r', zipPath, '.'], { cwd: stage, stdio: 'ignore' });
-    }
-    if (result.error || result.status !== 0) {
-      return { created: false, reason: result.error?.message || `exit code ${result.status}` };
-    }
-    return { created: true, tool: basename(tool) };
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+function buildZip(files) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const file of files) {
+    const nameBuffer = Buffer.from(file.rel.replaceAll('\\', '/'), 'utf8');
+    const data = readFileSync(file.abs);
+    const crc = crc32(data);
+    const deflated = deflateRawSync(data, { level: 9 });
+    const useDeflate = deflated.length < data.length;
+    const payload = useDeflate ? deflated : data;
+    const method = useDeflate ? 8 : 0;
+    const { dosTime, dosDate } = dosDateTime(file.mtimeMs);
+    const flags = 0x0800; // UTF-8 names
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(flags, 6);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(payload.length, 18);
+    localHeader.writeUInt32LE(data.length, 22);
+    localHeader.writeUInt16LE(nameBuffer.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+    localParts.push(localHeader, nameBuffer, payload);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(0x031e, 4); // made by Unix, ZIP 3.0
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(flags, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(payload.length, 20);
+    centralHeader.writeUInt32LE(data.length, 24);
+    centralHeader.writeUInt16LE(nameBuffer.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    const unixMode = 0o100000 | (file.mode & 0o777);
+    centralHeader.writeUInt32LE((unixMode << 16) >>> 0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, nameBuffer);
+
+    offset += localHeader.length + nameBuffer.length + payload.length;
   }
+
+  const centralSize = centralParts.reduce((total, part) => total + part.length, 0);
+  const endRecord = Buffer.alloc(22);
+  endRecord.writeUInt32LE(0x06054b50, 0);
+  endRecord.writeUInt16LE(0, 4);
+  endRecord.writeUInt16LE(0, 6);
+  endRecord.writeUInt16LE(files.length, 8);
+  endRecord.writeUInt16LE(files.length, 10);
+  endRecord.writeUInt32LE(centralSize, 12);
+  endRecord.writeUInt32LE(offset, 16);
+  endRecord.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, ...centralParts, endRecord]);
+}
+
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
 }
 
 function main() {
@@ -168,26 +233,40 @@ function main() {
 
   mkdirSync(DIST, { recursive: true });
   const baseName = `${PLUGIN_ID}-v${version}`;
-  const bundleName = `${baseName}.bundle.gz`;
-  const checksumName = `${bundleName}.sha256`;
-  const bundlePath = join(DIST, bundleName);
-  const checksumPath = join(DIST, checksumName);
+  const tarGzName = `${baseName}.tar.gz`;
+  const zipName = `${baseName}.zip`;
+  const sumsName = 'SHA256SUMS.txt';
+  const tarGzPath = join(DIST, tarGzName);
+  const zipPath = join(DIST, zipName);
+  const sumsPath = join(DIST, sumsName);
 
-  const bundle = buildTarGz(files);
-  const digest = createHash('sha256').update(bundle).digest('hex');
-  atomicWriteFile(bundlePath, bundle);
-  atomicWriteFile(checksumPath, `${digest}  ${bundleName}\n`);
+  const tarGz = buildTarGz(files);
+  const tarDigest = sha256(tarGz);
+  atomicWriteFile(tarGzPath, tarGz);
 
-  const zip = createZip(files, join(DIST, `${baseName}.zip`));
+  const zipBuffer = buildZip(files);
+  const zipDigest = sha256(zipBuffer);
+  atomicWriteFile(zipPath, zipBuffer);
+
+  const sums = [
+    `${tarDigest}  ${tarGzName}`,
+    `${zipDigest}  ${zipName}`
+  ].join('\n');
+  atomicWriteFile(sumsPath, `${sums}\n`);
+
+  // Keep per-archive legacy checksum files alongside SHA256SUMS.txt.
+  atomicWriteFile(join(DIST, `${tarGzName}.sha256`), `${tarDigest}  ${tarGzName}\n`);
+  atomicWriteFile(join(DIST, `${zipName}.sha256`), `${zipDigest}  ${zipName}\n`);
 
   process.stdout.write(`${JSON.stringify({
     ok: true,
     pluginId: PLUGIN_ID,
     version,
     distDir: DIST,
-    archive: { file: bundleName, bytes: bundle.length, sha256: digest, fileCount: files.length },
-    checksum: { file: checksumName },
-    zip: { file: zip.created ? `${baseName}.zip` : null, ...zip }
+    archive: { file: tarGzName, bytes: tarGz.length, sha256: tarDigest, fileCount: files.length },
+    zip: { file: zipName, bytes: zipBuffer.length, sha256: zipDigest, created: true, tool: 'node' },
+    checksums: { file: sumsName, entries: [tarGzName, zipName] },
+    checksum: { file: `${tarGzName}.sha256` }
   })}\n`);
 }
 

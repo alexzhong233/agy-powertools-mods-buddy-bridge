@@ -1,6 +1,6 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -10,7 +10,7 @@ import { PLUGIN_ID, installPlugin, installationPaths, uninstallPlugin } from '..
 const TEST_TOKEN = 'test-sidecar-token-123';
 const tempDirs = [];
 function makeTempDir(label) {
-  const dir = mkdtempSync(join(tmpdir(), `ptmod-sidecar-${label}-`));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), `ptmod-sidecar-${label}-`));
   tempDirs.push(dir);
   return dir;
 }
@@ -78,7 +78,7 @@ before(async () => {
       currentVersion,
       latestVersion: '0.3.0',
       hasUpdate: true,
-      releaseUrl: 'https://github.com/alexzhong233/agy-powertools-mods-codebuddy/releases/tag/v0.3.0'
+      releaseUrl: 'https://github.com/alexzhong233/agy-powertools-mods-buddy-bridge/releases/tag/v0.3.0'
     })
   });
   baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -257,7 +257,7 @@ test('sidecar /api/update/check enforces auth and compares GitHub release versio
   assert.equal(upToDate.ok, true);
   assert.equal(upToDate.hasUpdate, false);
   assert.equal(upToDate.latestVersion, '0.2.0');
-  assert.equal(upToDate.releaseUrl, 'https://github.com/alexzhong233/agy-powertools-mods-codebuddy/releases');
+  assert.equal(upToDate.releaseUrl, 'https://github.com/alexzhong233/agy-powertools-mods-buddy-bridge/releases');
 
   const failed = await checkPluginUpdate({
     currentVersion: '0.2.0',
@@ -407,4 +407,24 @@ test('installPlugin syncs files in-place and prunes stale entries without deleti
   assert.equal(existsSync(join(pluginDir, 'lib', 'hello.mjs')), true);
   assert.equal(readFileSync(join(pluginDir, 'adapter.mjs'), 'utf8'), '// updated\n');
   assert.equal(existsSync(join(pluginDir, 'subagent-adapter.json')), true);
+});
+
+test('sidecar manifest keeps its path but renames display name and view title to Buddy Bridge', () => {
+  const sidecar = JSON.parse(readFileSync(new URL('../sidecars/codebuddy/sidecar.json', import.meta.url), 'utf8'));
+  assert.equal(sidecar.display_name, 'Buddy Bridge');
+  assert.equal(sidecar.ui_config.views[0].title, 'Buddy Bridge');
+  assert.equal(sidecar.ui_config.views[0].path, '/');
+});
+
+test('installPlugin rejects a symlinked plugin target directory', () => {
+  const mockHome = makeMockHome();
+  const source = makeMockSource();
+  const { pluginDir, pluginsDir } = installationPaths(mockHome.home);
+  mkdirSync(pluginsDir, { recursive: true });
+  const decoy = makeTempDir('lifecycle-decoy');
+  symlinkSync(decoy, pluginDir, 'dir');
+  assert.throws(
+    () => installPlugin({ source, home: mockHome.home, platform: 'linux', env: {} }),
+    /plugin target path must not be a symlink/
+  );
 });
