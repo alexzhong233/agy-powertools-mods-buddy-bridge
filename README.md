@@ -1,6 +1,6 @@
 # agy-powertools-mods-buddy-bridge
 
-独立的伴生插件（adapter id：`buddy-bridge`，v0.2.3）：通过 Companion Subagent Adapter Protocol v1（`subagent-adapter.json` + `adapter.mjs`）把本机 `codebuddy` 与 `opencode` CLI 接入 Powertools 原生子智能体面板与官方 MCP，并保留 Aux-Pane Sidecar 提供本地月度积分统计、Companion 额度查询、CLI 状态与设置面板。
+独立的伴生插件（adapter id：`buddy-bridge`，v0.2.4）：通过 Companion Subagent Adapter Protocol v1（`subagent-adapter.json` + `adapter.mjs`）把本机 `codebuddy` 与 `opencode` CLI 接入 Powertools 原生子智能体面板与官方 MCP，并保留 Aux-Pane Sidecar 提供本地月度积分统计、Companion 额度查询、CLI 状态与设置面板。
 
 ## 功能
 

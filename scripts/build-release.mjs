@@ -29,6 +29,7 @@ const REQUIRED_FILES = [
   'lib/opencode-bridge.mjs',
   'lib/codebuddy-service.mjs',
   'lib/sidecar-ui.mjs',
+  'lib/cdp-pin.mjs',
   'lib/worker-process.mjs',
   'sidecars/codebuddy/sidecar.json',
   'sidecars/codebuddy/main.mjs',

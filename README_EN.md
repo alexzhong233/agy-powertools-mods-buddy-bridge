@@ -1,6 +1,6 @@
 # agy-powertools-mods-buddy-bridge
 
-An independent companion mod (adapter id `buddy-bridge`, v0.2.3): it bridges the user's **local** `codebuddy` and `opencode` CLIs into Powertools' native Subagents panel and official MCP through the Companion Subagent Adapter Protocol v1 (`subagent-adapter.json` + `adapter.mjs`), and keeps an Aux-Pane Sidecar for local monthly credit tracking, Companion quota, CLI status, and settings.
+An independent companion mod (adapter id `buddy-bridge`, v0.2.4): it bridges the user's **local** `codebuddy` and `opencode` CLIs into Powertools' native Subagents panel and official MCP through the Companion Subagent Adapter Protocol v1 (`subagent-adapter.json` + `adapter.mjs`), and keeps an Aux-Pane Sidecar for local monthly credit tracking, Companion quota, CLI status, and settings.
 
 ## Features
 
