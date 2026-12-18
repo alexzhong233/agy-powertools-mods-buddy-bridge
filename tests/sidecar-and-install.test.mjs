@@ -412,8 +412,18 @@ test('installPlugin syncs files in-place and prunes stale entries without deleti
 test('sidecar manifest keeps its path but renames display name and view title to Buddy Bridge', () => {
   const sidecar = JSON.parse(readFileSync(new URL('../sidecars/codebuddy/sidecar.json', import.meta.url), 'utf8'));
   assert.equal(sidecar.display_name, 'Buddy Bridge');
+  assert.match(sidecar.description, /CodeBuddy/);
+  assert.match(sidecar.description, /OpenCode/);
   assert.equal(sidecar.ui_config.views[0].title, 'Buddy Bridge');
   assert.equal(sidecar.ui_config.views[0].path, '/');
+
+  const html = renderAuxPaneHtml({ version: '0.2.3', language: 'zh-CN' });
+  assert.match(html, /<title>Buddy Bridge<\/title>/);
+  assert.equal(html.includes('opencodeReady'), true);
+  assert.equal(html.includes('opencodeLabel'), true);
+  assert.equal(html.includes('CodeBuddy 积分与额度'), true);
+  assert.equal(html.includes('插件设置'), true);
+  assert.equal(html.includes('managedInPowertools'), false);
 });
 
 test('installPlugin rejects a symlinked plugin target directory', () => {

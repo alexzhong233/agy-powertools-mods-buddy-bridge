@@ -427,3 +427,52 @@ test('resolveDataDir defaults to the renamed plugin data dir and migrates legacy
   assert.equal(createSettingsStore(dataDir).get().monthlyCredits, 999);
   assert.equal(JSON.parse(readFileSync(legacyFile, 'utf8')).monthlyCredits, 360);
 });
+
+test('service getStatus and refreshCatalog expose cached and forced OpenCode status', async () => {
+  const dataDir = makeTempDir('service-opencode');
+  let opencodeCalls = 0;
+  let codebuddyCalls = 0;
+  const service = createCodebuddyService({
+    dataDir,
+    home: dataDir,
+    version: '0.2.3',
+    bridge: {
+      async detectCodebuddyBinary() {
+        return { available: true, path: '/usr/bin/codebuddy', version: '2.191.3' };
+      },
+      async listCodebuddyModels() {
+        codebuddyCalls += 1;
+        return { available: true, path: '/usr/bin/codebuddy', version: '2.191.3', source: 'cli-help', models: ['step-5'] };
+      }
+    },
+    opencodeBridge: {
+      async listOpencodeModels({ force } = {}) {
+        opencodeCalls += 1;
+        return {
+          available: true,
+          path: '/Users/test/.opencode/bin/opencode',
+          version: force ? '2.5.2' : '2.5.1',
+          source: 'opencode-cli',
+          defaultModel: 'opencode/default',
+          models: [{ model: 'opencode/default', displayName: 'OpenCode (default)' }, { model: 'opencode/hy4-flash-free', displayName: 'hy4-flash-free' }]
+        };
+      }
+    }
+  });
+
+  const first = await service.getStatus();
+  assert.equal(first.opencode.available, true);
+  assert.equal(first.opencode.version, '2.5.1');
+  assert.equal(first.opencode.models.length, 2);
+  assert.equal(opencodeCalls, 1);
+
+  // Second getStatus uses the 60s OpenCode TTL cache.
+  const second = await service.getStatus();
+  assert.equal(second.opencode.version, '2.5.1');
+  assert.equal(opencodeCalls, 1);
+
+  const refreshed = await service.refreshCatalog();
+  assert.equal(opencodeCalls, 2);
+  assert.equal(codebuddyCalls, 3);
+  assert.equal(refreshed.opencode.version, '2.5.2');
+});

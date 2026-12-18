@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as codebuddyServiceModule from '../../lib/codebuddy-service.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
+import { createTopBarPin } from '../../lib/cdp-pin.mjs';
 
 const createCodebuddyService = typeof codebuddyServiceModule.default === 'function'
   ? codebuddyServiceModule.default
@@ -79,11 +80,23 @@ async function startCodebuddySidecar() {
   const listeningPort = address && typeof address === 'object' ? address.port : port;
   console.log(`[codebuddy] sidecar web UI listening on http://127.0.0.1:${listeningPort}`);
 
+  const topBarPin = createTopBarPin({ port: listeningPort, token, version, env });
+  const initialPinEnabled = service.settings?.get?.()?.pinTopBar !== false;
+  if (initialPinEnabled) topBarPin.start();
+  const unsubscribePin = typeof service.settings?.subscribe === 'function'
+    ? service.settings.subscribe((next) => {
+        if (next?.pinTopBar !== false) topBarPin.start();
+        else void topBarPin.unmount();
+      })
+    : null;
+
   let shuttingDown = false;
 
   const shutdown = async signal => {
     if (shuttingDown) return;
     shuttingDown = true;
+    unsubscribePin?.();
+    topBarPin.stop();
     console.log(`[codebuddy] received ${signal}; shutting down`);
 
     const forceExit = setTimeout(() => {

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "buddy-bridge",
-  "displayName": "Buddy Bridge (CodeBuddy / OpenCode)",
+  "displayName": "Buddy Bridge",
   "runtime": "node",
   "entry": "adapter.mjs",
   "defaultModel": "codebuddy/default",

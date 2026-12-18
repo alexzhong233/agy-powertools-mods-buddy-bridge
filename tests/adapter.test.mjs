@@ -67,7 +67,7 @@ test('subagent-adapter.json declares protocol v1, node entry, and capabilities',
 
   assert.equal(manifest.schemaVersion, 1);
   assert.equal(manifest.id, 'buddy-bridge');
-  assert.equal(manifest.displayName, 'Buddy Bridge (CodeBuddy / OpenCode)');
+  assert.equal(manifest.displayName, 'Buddy Bridge');
   assert.equal(manifest.defaultModel, 'codebuddy/default');
   assert.equal(manifest.runtime, 'node');
   assert.equal(manifest.entry, 'adapter.mjs');

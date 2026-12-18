@@ -1,6 +1,6 @@
 {
   "name": "agy-powertools-mods-buddy-bridge",
-  "displayName": "Buddy Bridge (CodeBuddy / OpenCode)",
+  "displayName": "Buddy Bridge",
   "version": "0.2.3",
   "author": "alexzhong233",
   "description": "Powertools Subagent Adapter Protocol v1 bridge for local CodeBuddy and OpenCode CLIs, plus monthly credit tracker Aux-Pane.",
