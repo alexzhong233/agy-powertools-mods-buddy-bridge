@@ -37,10 +37,27 @@ test('sensitive path guard blocks protected config, credential, and env paths', 
     assert.equal(isSensitivePath(candidate, { home, cwd: '/repo' }), true, candidate);
   }
 
-  const allowed = ['src/app.js', 'README.md', 'environment.txt', 'src/env.js', 'config.json'];
+  const allowed = [
+    'src/app.js',
+    'README.md',
+    'environment.txt',
+    'src/env.js',
+    'config.json',
+    '~/.gemini/antigravity/plugin_data/agy-powertools/external-worktrees/6b4ee620e968/mod_abc123',
+    '~/.gemini/antigravity/plugin_data/agy-powertools/external-worktrees/6b4ee620e968/mod_abc123/src/app.js'
+  ];
   for (const candidate of allowed) {
     assert.equal(checkSensitivePath(candidate, { home, cwd: '/repo' }).allowed, true, candidate);
     assert.equal(isSensitivePath(candidate, { home, cwd: '/repo' }), false, candidate);
+  }
+
+  const stillBlockedInsideAntigravity = [
+    '~/.gemini/antigravity/plugin_data/agy-powertools/settings.json',
+    '~/.gemini/antigravity/plugin_data/agy-powertools/external-worktrees/6b4ee620e968/mod_abc123/.env',
+    '~/.gemini/antigravity/plugin_data/agy-powertools/external-worktrees/6b4ee620e968/mod_abc123/.git/hooks/pre-commit'
+  ];
+  for (const candidate of stillBlockedInsideAntigravity) {
+    assert.equal(checkSensitivePath(candidate, { home, cwd: '/repo' }).allowed, false, candidate);
   }
 });
 

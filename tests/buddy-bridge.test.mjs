@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { handleAdapterRequest, runProbeAction, runQuotaAction } from '../adapter.mjs';
@@ -41,6 +41,13 @@ function parseJsonLines(stream) {
 }
 
 function writeExecutable(filePath, script) {
+  if (process.platform === 'win32') {
+    const jsPath = `${filePath}.cjs`;
+    const cmdPath = `${filePath}.cmd`;
+    writeFileSync(jsPath, script, 'utf8');
+    writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, 'utf8');
+    return cmdPath;
+  }
   writeFileSync(filePath, `#!${process.execPath}\n${script}`, 'utf8');
   chmodSync(filePath, 0o755);
   return filePath;
@@ -79,15 +86,24 @@ else if (args[0] === 'run') {
 } else { process.exitCode = 1; }
 `);
   }
-  return { binDir, envPath: `${binDir}:/usr/bin:/bin` };
+  const winSys32 = `${process.env.SystemRoot || 'C:\\Windows'}\\System32`;
+  return { binDir, envPath: process.platform === 'win32' ? `${binDir}${delimiter}${winSys32}` : `${binDir}${delimiter}/usr/bin${delimiter}/bin` };
 }
+
+const WIN_BASE_ENV = process.platform === 'win32'
+  ? {
+      SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+      ComSpec: process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe',
+      PATHEXT: process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD'
+    }
+  : {};
 
 test('probe combines codebuddy and opencode catalogs with prefixed normalized slugs and caches the result', async () => {
   const { envPath } = makeFakeCliBin();
   const home = makeTempDir('probe-home');
   const dataDir = makeTempDir('probe-data');
   const stdout = makeCaptureStream();
-  const env = { PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir };
+  const env = { ...WIN_BASE_ENV, PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir };
   const payload = await runProbeAction({ env, home, stdout });
 
   assert.equal(payload.available, true);
@@ -122,7 +138,7 @@ test('probe stays available with only opencode CLI installed', async () => {
   const dataDir = makeTempDir('probe-oc-data');
   const stdout = makeCaptureStream();
   const payload = await runProbeAction({
-    env: { PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir },
+    env: { ...WIN_BASE_ENV, PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir },
     home,
     stdout
   });
@@ -151,7 +167,7 @@ test('run routes opencode/* to OpenCode and refreshes probe cache after success'
       permission: 'workspace-exec'
     },
     {
-      env: { PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir, FAKE_OPENCODE_ARGS_FILE: argsFile },
+      env: { ...WIN_BASE_ENV, PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir, FAKE_OPENCODE_ARGS_FILE: argsFile },
       home,
       stdout,
       bindSignals: false
@@ -186,7 +202,7 @@ test('run routes codebuddy/* and legacy unprefixed slugs to CodeBuddy with the p
   const home = makeTempDir('run-cb-home');
   const dataDir = makeTempDir('run-cb-data');
   const cwd = makeTempDir('run-cb-cwd');
-  const env = { PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir };
+  const env = { ...WIN_BASE_ENV, PATH: envPath, HOME: home, AGY_BUDDY_BRIDGE_DATA_DIR: dataDir };
 
   for (const model of ['codebuddy/deepseek-v4.1-flash', 'deepseek-v4.1-flash']) {
     const stdout = makeCaptureStream();

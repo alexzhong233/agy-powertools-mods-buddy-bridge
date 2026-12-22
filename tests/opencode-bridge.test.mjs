@@ -26,9 +26,7 @@ test.after(() => {
 });
 
 function writeFakeOpencode(dir, name = 'opencode') {
-  const binPath = join(dir, name);
-  const script = `#!${process.execPath}
-const fs = require('node:fs');
+  const body = `const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === '--version') {
   console.log('opencode 0.9.1');
@@ -90,7 +88,15 @@ if (args[0] === 'run') {
 }
 process.exit(1);
 `;
-  writeFileSync(binPath, script, 'utf8');
+  if (process.platform === 'win32') {
+    const jsPath = join(dir, `${name}.cjs`);
+    const cmdPath = join(dir, `${name}.cmd`);
+    writeFileSync(jsPath, body, 'utf8');
+    writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`, 'utf8');
+    return cmdPath;
+  }
+  const binPath = join(dir, name);
+  writeFileSync(binPath, `#!${process.execPath}\n${body}`, 'utf8');
   chmodSync(binPath, 0o755);
   return binPath;
 }
@@ -111,17 +117,20 @@ test('normalizeOpencodeModel and stripOpencodeModelPrefix obey protocol limits',
 });
 
 test('detectOpencodeBinary checks OPENCODE_BIN, PATH, and ~/.opencode/bin/opencode', async () => {
+  const winBase = process.platform === 'win32'
+    ? { SystemRoot: process.env.SystemRoot || 'C:\\Windows', ComSpec: process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe' }
+    : {};
   const home = makeTempDir('detect-home');
   const binDir = makeTempDir('detect-bin');
   const binPath = writeFakeOpencode(binDir);
 
-  const byEnv = await detectOpencodeBinary({ home, env: { OPENCODE_BIN: binPath, PATH: '' } });
+  const byEnv = await detectOpencodeBinary({ home, env: { ...winBase, OPENCODE_BIN: binPath, PATH: '' } });
   assert.equal(byEnv.available, true);
   assert.equal(byEnv.path, binPath);
   assert.equal(byEnv.version, '0.9.1');
   assert.equal(byEnv.source, 'opencode-env');
 
-  const byPath = await detectOpencodeBinary({ home, env: { PATH: binDir } });
+  const byPath = await detectOpencodeBinary({ home, env: { ...winBase, PATH: binDir } });
   assert.equal(byPath.available, true);
   assert.equal(byPath.path, binPath);
   assert.equal(byPath.fromPath, true);
@@ -129,7 +138,7 @@ test('detectOpencodeBinary checks OPENCODE_BIN, PATH, and ~/.opencode/bin/openco
   const homeBinDir = join(home, '.opencode', 'bin');
   mkdirSync(homeBinDir, { recursive: true });
   const homeBin = writeFakeOpencode(homeBinDir);
-  const byHome = await detectOpencodeBinary({ home, env: { PATH: '' } });
+  const byHome = await detectOpencodeBinary({ home, env: { ...winBase, PATH: '' } });
   assert.equal(byHome.available, true);
   assert.equal(byHome.path, homeBin);
 
