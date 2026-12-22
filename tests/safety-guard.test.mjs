@@ -114,3 +114,33 @@ test('checkSafetyGuard inspects tool inputs, prompts and commands and exposes al
     err => err.code === 'permission-denied' && /Sensitive path/.test(err.message)
   );
 });
+
+test('checkSafetyGuard allows negated constraint clauses and Antigravity brain markdown artifacts', () => {
+  const home = '/home/tester';
+  assert.deepEqual(
+    checkSafetyGuard({
+      prompt: '请修复代码。严禁使用 sudo，也不要修改 .env 文件。参考计划 /home/tester/.gemini/antigravity/brain/conv-1/plan.md',
+      cwd: '/repo',
+      home
+    }),
+    { allowed: true }
+  );
+  assert.deepEqual(
+    checkSafetyGuard({
+      prompt: 'Do not run sudo or touch .env.local; implement the feature.',
+      cwd: '/repo',
+      home
+    }),
+    { allowed: true }
+  );
+  // Real credential files under .gemini/antigravity remain strictly blocked.
+  assert.equal(
+    checkSensitivePath(`${home}/.gemini/antigravity/oauth.json`, { cwd: '/repo', home }).allowed,
+    false
+  );
+  // Real dangerous tool commands are NEVER exempted by negation text.
+  assert.equal(
+    checkSafetyGuard({ command: 'echo "do not" && sudo id', cwd: '/repo', home }).allowed,
+    false
+  );
+});

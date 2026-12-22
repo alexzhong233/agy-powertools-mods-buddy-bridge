@@ -366,3 +366,133 @@ test('readCodebuddyLocalCredits returns zeros when projects are absent and null 
     existsFn: path => path === cbHome
   }).monthCredits, 0);
 });
+
+function createMockChild() {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.stdin = new EventEmitter();
+  child.stdout.setEncoding = () => child.stdout;
+  child.stderr.setEncoding = () => child.stderr;
+  child.stdin.end = (_data, _encoding, callback) => {
+    if (typeof callback === 'function') callback();
+  };
+  child.kill = () => true;
+  return child;
+}
+
+test('boundary violation returns accumulated touchedFiles and usage telemetry', async () => {
+  const workspace = makeTempDir('boundary-stats-ws');
+  const fakeChild = () => {
+    const child = createMockChild();
+    setImmediate(() => {
+      child.stdout.emit('data', JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: join(workspace, 'ok.txt'), content: 'a\nb\n' } }]
+        }
+      }) + '\n');
+      child.stdout.emit('data', JSON.stringify({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] }
+      }) + '\n');
+      child.stdout.emit('data', JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 't2', name: 'Edit', input: { file_path: '/outside/evil.txt', old_string: 'a', new_string: 'b' } }]
+        }
+      }) + '\n');
+      child.emit('close', 1);
+    });
+    return child;
+  };
+  const res = await runCodebuddyExec({
+    binPath: '/fake/codebuddy',
+    prompt: 'update files',
+    cwd: workspace,
+    permission: 'workspace-exec',
+    spawnFn: fakeChild
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'workspace-boundary-violation');
+  assert.equal(res.totalAdded, 2);
+  assert.equal(res.touchedFiles.length, 1);
+  assert.equal(res.touchedFiles[0].path, 'ok.txt');
+});
+
+test('error_during_execution preserves stderr details when result message is empty', async () => {
+  const workspace = makeTempDir('stderr-detail-ws');
+  const fakeChild = () => {
+    const child = createMockChild();
+    setImmediate(() => {
+      child.stderr.emit('data', 'HTTP 429 Too Many Requests: model quota exceeded\n');
+      child.stdout.emit('data', JSON.stringify({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true
+      }) + '\n');
+      child.emit('close', 1);
+    });
+    return child;
+  };
+  await assert.rejects(
+    () => runCodebuddyExec({
+      binPath: '/fake/codebuddy',
+      prompt: 'say hi',
+      cwd: workspace,
+      permission: 'read-only',
+      spawnFn: fakeChild
+    }),
+    err => err.code === 'codebuddy-exec-failed'
+      && /error_during_execution/.test(err.message)
+      && /429 Too Many Requests/.test(err.message)
+  );
+});
+
+test('speedTps suppresses sub-500ms early spikes and win32 .cmd shims launch via cmd.exe', async () => {
+  const workspace = makeTempDir('win-cmd-ws');
+  let capturedCmd = '';
+  let capturedArgs = [];
+  let earlySpeed = 'unset';
+  let t = 1000;
+  const fakeChild = (cmd, args) => {
+    capturedCmd = cmd;
+    capturedArgs = args;
+    const child = createMockChild();
+    setImmediate(() => {
+      t = 1004;
+      child.stdout.emit('data', JSON.stringify({
+        type: 'system',
+        subtype: 'usage_update',
+        _meta: { 'codebuddy.ai/turnUsage': { total: { usage: { input_tokens: 100, output_tokens: 500 } } } }
+      }) + '\n');
+      t = 2000;
+      child.stdout.emit('data', JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        result: 'done',
+        duration_api_ms: 1000,
+        usage: { input_tokens: 100, output_tokens: 500 }
+      }) + '\n');
+      child.emit('close', 0);
+    });
+    return child;
+  };
+  const res = await runCodebuddyExec({
+    binPath: 'C:\\Users\\demo\\AppData\\Roaming\\npm\\codebuddy.cmd',
+    prompt: 'hello',
+    cwd: workspace,
+    permission: 'read-only',
+    platform: 'win32',
+    env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    now: () => t,
+    onStepUpdate: snap => {
+      if (snap.eventType === 'system.usage_update') earlySpeed = snap.speedTps;
+    },
+    spawnFn: fakeChild
+  });
+  assert.equal(capturedCmd, 'C:\\Windows\\System32\\cmd.exe');
+  assert.deepEqual(capturedArgs.slice(0, 3), ['/d', '/s', '/c']);
+  assert.equal(earlySpeed, null);
+  assert.equal(res.speedTps, 500);
+});

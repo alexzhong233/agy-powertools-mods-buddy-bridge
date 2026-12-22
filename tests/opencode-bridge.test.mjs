@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -304,4 +305,45 @@ test('runOpencodeExec never fakes success on safety denial, spawn error, or non-
   assert.equal(missing.ok, false);
   assert.equal(missingEvents.find(event => event.type === 'error').code, 'opencode-spawn-failed');
   assert.equal(existsSync(join(missingDir, 'does-not-exist')), false);
+});
+
+test('detectOpencodeBinary discovers Windows npm/bun/scoop shims and launches .cmd via cmd.exe', async () => {
+  const npmCmd = 'C:\\Users\\demo\\AppData\\Roaming\\npm\\opencode.cmd';
+  const launched = [];
+  const spawnFn = (cmd, args) => {
+    launched.push({ cmd, args });
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdout.setEncoding = () => child.stdout;
+    child.stderr.setEncoding = () => child.stderr;
+    child.kill = () => true;
+    setImmediate(() => {
+      if (cmd === 'where.exe') {
+        child.emit('close', 1);
+      } else {
+        child.stdout.emit('data', 'opencode 1.2.3\n');
+        child.emit('close', 0);
+      }
+    });
+    return child;
+  };
+  const detected = await detectOpencodeBinary({
+    home: 'C:\\Users\\demo',
+    env: {
+      APPDATA: 'C:\\Users\\demo\\AppData\\Roaming',
+      LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local',
+      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+      Path: '"C:\\Program Files\\Empty"'
+    },
+    platform: 'win32',
+    existsFn: p => p === npmCmd,
+    spawnFn
+  });
+  assert.equal(detected.available, true);
+  assert.equal(detected.path, npmCmd);
+  assert.equal(detected.version, '1.2.3');
+  const cmdLaunch = launched.find(entry => entry.cmd === 'C:\\Windows\\System32\\cmd.exe');
+  assert.ok(cmdLaunch);
+  assert.deepEqual(cmdLaunch.args.slice(0, 3), ['/d', '/s', '/c']);
 });

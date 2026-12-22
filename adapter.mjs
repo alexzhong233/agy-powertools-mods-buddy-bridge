@@ -20,9 +20,9 @@ import { writeProbeCache } from './lib/probe-cache.mjs';
 import { checkSafetyGuard } from './lib/safety-guard.mjs';
 import { createSettingsStore, resolveDataDir } from './lib/settings.mjs';
 
-const PROBE_DETECT_TIMEOUT_MS = 1_500;
-const PROBE_HELP_TIMEOUT_MS = 2_200;
-const RUN_DETECT_TIMEOUT_MS = 3_000;
+const PROBE_DETECT_TIMEOUT_MS = 6_000;
+const PROBE_HELP_TIMEOUT_MS = 8_000;
+const RUN_DETECT_TIMEOUT_MS = 6_000;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_TOOL_OUTPUT_CHARS = 4_000;
 const MAX_ERROR_MESSAGE_CHARS = 4_000;
