@@ -26,6 +26,7 @@ const REQUIRED_FILES = [
   'lib/settings.mjs',
   'lib/session-store.mjs',
   'lib/codebuddy-bridge.mjs',
+  'lib/codebuddy-acp.mjs',
   'lib/opencode-bridge.mjs',
   'lib/codebuddy-service.mjs',
   'lib/sidecar-ui.mjs',

@@ -62,6 +62,32 @@ if (args.includes('--version')) { console.log('1.4.2'); process.exitCode = 0; }
 else if (args.includes('--help')) {
   console.log('  --model <model> Model to use.');
   console.log('  Currently supported: (alpha, deepseek-v4.1-flash)');
+} else if (args.includes('--acp')) {
+  const readline = require('node:readline');
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+  rl.on('line', line => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const msg = JSON.parse(trimmed);
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+    } else if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'cb_sess_123' } });
+    } else if (msg.method === 'session/set_model') {
+      send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    } else if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: msg.params.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'CB:' + args.join(' ') } }
+        }
+      });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+    }
+  });
 } else {
   console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'cb_sess_123', model: 'alpha' }));
   console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'CB:' + args.join(' ') }] } }));
