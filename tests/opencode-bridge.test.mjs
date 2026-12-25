@@ -356,3 +356,105 @@ test('detectOpencodeBinary discovers Windows npm/bun/scoop shims and launches .c
   assert.ok(cmdLaunch);
   assert.deepEqual(cmdLaunch.args.slice(0, 3), ['/d', '/s', '/c']);
 });
+
+test('detectOpencodeBinary discovers Windows .ps1 shims via WinGet/USERPROFILE and invokes PowerShell', async () => {
+  const wingetPs1 = 'C:\\Users\\alt\\AppData\\Local\\Microsoft\\WinGet\\Links\\opencode.ps1';
+  const launched = [];
+  const spawnFn = (cmd, args) => {
+    launched.push({ cmd, args });
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdout.setEncoding = () => child.stdout;
+    child.stderr.setEncoding = () => child.stderr;
+    child.kill = () => true;
+    setImmediate(() => {
+      if (cmd.toLowerCase().includes('where.exe')) {
+        child.emit('close', 1);
+      } else {
+        child.stdout.emit('data', 'opencode 1.3.0\n');
+        child.emit('close', 0);
+      }
+    });
+    return child;
+  };
+  const detected = await detectOpencodeBinary({
+    home: 'C:\\Users\\demo',
+    env: {
+      USERPROFILE: 'C:\\Users\\alt',
+      LOCALAPPDATA: 'C:\\Users\\alt\\AppData\\Local',
+      SystemRoot: 'C:\\Windows',
+      Path: ''
+    },
+    platform: 'win32',
+    existsFn: p => p === wingetPs1,
+    spawnFn
+  });
+  assert.equal(detected.available, true);
+  assert.equal(detected.path, wingetPs1);
+  assert.equal(detected.version, '1.3.0');
+  const psLaunch = launched.find(entry => entry.cmd.toLowerCase() === 'powershell.exe');
+  assert.ok(psLaunch);
+  assert.deepEqual(psLaunch.args.slice(0, 6), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wingetPs1]);
+});
+
+test('detectOpencodeBinary falls back to System32\\where.exe and surfaces failure diagnostic', async () => {
+  const calls = [];
+  const exePath = 'C:\\Users\\demo\\scoop\\apps\\opencode\\current\\opencode.exe';
+  const detected = await detectOpencodeBinary({
+    home: 'C:\\Users\\demo',
+    env: { SystemRoot: 'C:\\Windows', PATH: '' },
+    platform: 'win32',
+    existsFn: () => false,
+    execFn: async cmd => {
+      calls.push(cmd);
+      if (cmd === 'where.exe') return { ok: false, exitCode: -1, stdout: '', stderr: '', error: 'ENOENT' };
+      if (cmd === 'C:\\Windows\\System32\\where.exe') return { ok: true, exitCode: 0, stdout: `${exePath}\r\n`, stderr: '' };
+      return { ok: true, exitCode: 0, stdout: '1.4.0\n', stderr: '' };
+    }
+  });
+  assert.equal(detected.available, true);
+  assert.equal(detected.path, exePath);
+  assert.equal(calls.includes('C:\\Windows\\System32\\where.exe'), true);
+
+  const failed = await detectOpencodeBinary({
+    home: 'C:\\Users\\demo',
+    env: { SystemRoot: 'C:\\Windows', PATH: '' },
+    platform: 'win32',
+    existsFn: p => p === exePath,
+    execFn: async cmd => {
+      if (cmd.includes('where.exe')) return { ok: false, exitCode: 1, stdout: '', stderr: '' };
+      return { ok: false, exitCode: -1, stdout: '', stderr: 'spawn EPERM', error: 'spawn EPERM' };
+    }
+  });
+  assert.equal(failed.available, false);
+  assert.match(failed.error, /spawn EPERM/);
+});
+
+test('runOpencodeExec preserves repeated incremental reasoning tokens', async () => {
+  const spawnFn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdout.setEncoding = () => child.stdout;
+    child.stderr.setEncoding = () => child.stderr;
+    child.kill = () => true;
+    setImmediate(() => {
+      child.stdout.emit('data', `${JSON.stringify({ type: 'reasoning', id: 'r1', text: 'a' })}\n`);
+      child.stdout.emit('data', `${JSON.stringify({ type: 'reasoning', id: 'r1', text: 'b' })}\n`);
+      child.stdout.emit('data', `${JSON.stringify({ type: 'reasoning', id: 'r1', text: 'b' })}\n`);
+      child.stdout.emit('data', `${JSON.stringify({ type: 'text', id: 't1', text: 'ok' })}\n`);
+      child.emit('close', 0);
+    });
+    return child;
+  };
+  const events = [];
+  const result = await runOpencodeExec({
+    binPath: '/fake/opencode',
+    prompt: 'think twice',
+    onEvent: e => events.push(e),
+    spawnFn
+  });
+  assert.equal(result.ok, true);
+  assert.equal(events.filter(e => e.type === 'thinking').map(e => e.text).join(''), 'abb');
+});
