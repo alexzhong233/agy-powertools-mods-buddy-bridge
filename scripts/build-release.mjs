@@ -28,6 +28,7 @@ const REQUIRED_FILES = [
   'lib/codebuddy-bridge.mjs',
   'lib/codebuddy-acp.mjs',
   'lib/opencode-bridge.mjs',
+  'lib/dsh-bridge.mjs',
   'lib/codebuddy-service.mjs',
   'lib/sidecar-ui.mjs',
   'lib/cdp-pin.mjs',

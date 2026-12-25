@@ -16,6 +16,7 @@ import {
   normalizeOpencodeModel,
   runOpencodeExec
 } from './lib/opencode-bridge.mjs';
+import { listDshModels, runDshExec } from './lib/dsh-bridge.mjs';
 import { writeProbeCache } from './lib/probe-cache.mjs';
 import { checkSafetyGuard } from './lib/safety-guard.mjs';
 import { createSettingsStore, resolveDataDir } from './lib/settings.mjs';
@@ -611,7 +612,7 @@ function formatOpencodeProbeModels(catalog) {
 }
 
 async function collectProbeCatalog({ env, home, force = true }) {
-  const [codebuddySettled, opencodeSettled] = await Promise.allSettled([
+  const [codebuddySettled, opencodeSettled, dshSettled] = await Promise.allSettled([
     listCodebuddyModels({
       force,
       home,
@@ -625,6 +626,12 @@ async function collectProbeCatalog({ env, home, force = true }) {
       env,
       probeTimeoutMs: PROBE_DETECT_TIMEOUT_MS,
       modelTimeoutMs: PROBE_HELP_TIMEOUT_MS
+    }),
+    listDshModels({
+      force,
+      home,
+      env,
+      probeTimeoutMs: PROBE_DETECT_TIMEOUT_MS
     })
   ]);
 
@@ -634,9 +641,13 @@ async function collectProbeCatalog({ env, home, force = true }) {
   const opencodeCatalog = opencodeSettled.status === 'fulfilled'
     ? opencodeSettled.value
     : { available: false, version: '', models: [], error: opencodeSettled.reason?.message || String(opencodeSettled.reason || '') };
+  const dshCatalog = dshSettled.status === 'fulfilled'
+    ? dshSettled.value
+    : { available: false, version: '', models: [], error: dshSettled.reason?.message || String(dshSettled.reason || '') };
 
   const codebuddyAvailable = codebuddyCatalog?.available === true;
   const opencodeAvailable = opencodeCatalog?.available === true;
+  const dshAvailable = dshCatalog?.available === true;
   const models = [];
   const seen = new Set();
   const addModels = entries => {
@@ -657,8 +668,11 @@ async function collectProbeCatalog({ env, home, force = true }) {
   if (opencodeAvailable) {
     addModels(formatOpencodeProbeModels(opencodeCatalog));
   }
+  if (dshAvailable) {
+    addModels(Array.isArray(dshCatalog.models) ? dshCatalog.models : []);
+  }
 
-  const available = codebuddyAvailable || opencodeAvailable;
+  const available = codebuddyAvailable || opencodeAvailable || dshAvailable;
   const errors = [codebuddyCatalog?.error, opencodeCatalog?.error]
     .map(value => cleanLabel(redactSecrets(value), 300))
     .filter(Boolean);
@@ -666,8 +680,8 @@ async function collectProbeCatalog({ env, home, force = true }) {
   const payload = available
     ? {
         available: true,
-        version: cleanString(codebuddyAvailable ? codebuddyCatalog.version : opencodeCatalog.version),
-        defaultModel: codebuddyAvailable ? 'codebuddy/default' : 'opencode/default',
+        version: cleanString(codebuddyAvailable ? codebuddyCatalog.version : (opencodeAvailable ? opencodeCatalog.version : dshCatalog.version)),
+        defaultModel: codebuddyAvailable ? 'codebuddy/default' : (opencodeAvailable ? 'opencode/default' : 'dsh/default'),
         defaultEffort: codebuddyAvailable ? cleanString(codebuddyFormatted?.defaultEffort) : '',
         models
       }
@@ -683,6 +697,10 @@ async function collectProbeCatalog({ env, home, force = true }) {
       opencode: {
         available: opencodeAvailable,
         version: cleanString(opencodeCatalog?.version)
+      },
+      dsh: {
+        available: dshAvailable,
+        version: cleanString(dshCatalog?.version)
       }
     }
   };
@@ -847,6 +865,36 @@ export async function runExecAction(request = {}, context = {}) {
     const requestModel = cleanString(req.model);
     const lowerRequestModel = requestModel.toLowerCase();
     const useOpencode = lowerRequestModel === 'opencode' || lowerRequestModel.startsWith('opencode/');
+    const useDsh = lowerRequestModel === 'dsh' || lowerRequestModel.startsWith('dsh/');
+
+    if (useDsh) {
+      const result = await runDshExec({
+        prompt: req.prompt,
+        systemPrompt: cleanString(req.systemPrompt),
+        images: Array.isArray(req.images) ? req.images : [],
+        cwd,
+        permission: cleanString(req.permission) || 'read-only',
+        model: requestModel,
+        reasoningEffort: cleanString(req.reasoningEffort),
+        sessionId: ephemeral ? '' : cleanString(req.sessionId),
+        ephemeral,
+        signal: controller.signal,
+        emit: event => {
+          try { emit(event); } catch {}
+        },
+        home,
+        env
+      });
+      if (result?.ok === false) {
+        return {
+          ok: false,
+          result,
+          error: { code: result.code || 'dsh-acp-failed', message: result.error || 'dsh ACP execution failed' }
+        };
+      }
+      await refreshProbeCacheForEnv(env, home);
+      return { ok: true, result };
+    }
 
     if (useOpencode) {
       const result = await runOpencodeExec({
