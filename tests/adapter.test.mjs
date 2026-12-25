@@ -76,7 +76,8 @@ test('subagent-adapter.json declares protocol v1, node entry, and capabilities',
   const caps = manifest.capabilities;
   assert.equal(caps.streaming, true);
   assert.equal(caps.resume, true);
-  assert.equal(caps.images, false);
+  assert.equal(caps.images, true);
+  assert.equal(caps.steering, true);
   assert.equal(caps.quota, true);
   assert.deepEqual(caps.efforts, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(caps.permissions, ['read-only', 'workspace-write', 'workspace-exec', 'full-access']);

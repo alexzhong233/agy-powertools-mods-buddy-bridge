@@ -8,9 +8,9 @@ import {
   listCodebuddyModels,
   readCodebuddyLocalCredits,
   readCodebuddyLocalStorageMetadata,
-  resolveCodebuddyCycleBounds,
-  runCodebuddyExec
+  resolveCodebuddyCycleBounds
 } from './lib/codebuddy-bridge.mjs';
+import { runCodebuddyAcpExec } from './lib/codebuddy-acp.mjs';
 import {
   listOpencodeModels,
   normalizeOpencodeModel,
@@ -908,11 +908,12 @@ export async function runExecAction(request = {}, context = {}) {
     }
     resolveContextWindow = candidate => resolveLocalContextWindow(metaByModel, candidate, model);
 
-    const result = await runCodebuddyExec({
+    const result = await runCodebuddyAcpExec({
       binPath: detected.path,
       fromPath: Boolean(detected.fromPath),
       prompt: req.prompt,
       systemPrompt: cleanString(req.systemPrompt),
+      images: Array.isArray(req.images) ? req.images : [],
       cwd,
       permission: cleanString(req.permission) || 'read-only',
       model,
@@ -923,6 +924,8 @@ export async function runExecAction(request = {}, context = {}) {
       proxyBypass: cleanString(settings.proxyBypass),
       signal: controller.signal,
       onStepUpdate: snapshot => translator.onUpdate(snapshot),
+      askQuestion: ctx.askQuestion,
+      registerSteer: ctx.registerSteer,
       home,
       env
     });
@@ -1013,6 +1016,129 @@ async function readAdapterRequest(stream = process.stdin) {
   throw codedError('invalid-request', 'Invalid adapter request JSON');
 }
 
+function createInteractiveControlChannel(stream, emit) {
+  const pendingQuestions = new Map();
+  const steerListeners = new Set();
+  let buffer = '';
+  let closed = false;
+
+  const handleLine = rawLine => {
+    const line = rawLine.trim();
+    if (!line) return;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+    const type = cleanString(msg.type).toLowerCase();
+    if (type === 'steer') {
+      for (const listener of steerListeners) {
+        try { listener(msg); } catch {}
+      }
+      return;
+    }
+    if (type === 'question_reply') {
+      const id = cleanString(msg.id || msg.requestId);
+      const resolver = id
+        ? pendingQuestions.get(id)
+        : (pendingQuestions.size === 1 ? pendingQuestions.values().next().value : null);
+      if (!resolver) return;
+      if (id) pendingQuestions.delete(id);
+      else pendingQuestions.clear();
+      resolver(msg);
+    }
+  };
+
+  const onData = chunk => {
+    buffer += String(chunk);
+    let idx;
+    while ((idx = buffer.indexOf('\n')) !== -1) {
+      handleLine(buffer.slice(0, idx));
+      buffer = buffer.slice(idx + 1);
+      if (Buffer.byteLength(buffer, 'utf8') > MAX_REQUEST_BYTES) buffer = '';
+    }
+  };
+
+  const onClose = () => {
+    closed = true;
+    if (buffer.trim()) handleLine(buffer);
+    buffer = '';
+    for (const resolver of pendingQuestions.values()) resolver(null);
+    pendingQuestions.clear();
+  };
+
+  stream.on('data', onData);
+  stream.once('end', onClose);
+  stream.once('close', onClose);
+
+  return {
+    askQuestion(question) {
+      if (closed) return Promise.resolve(null);
+      const id = cleanString(question?.id) || `q_${Date.now()}`;
+      return new Promise(resolveQuestion => {
+        pendingQuestions.set(id, resolveQuestion);
+        emit({ type: 'question', ...question, id });
+      });
+    },
+    registerSteer(listener) {
+      steerListeners.add(listener);
+      return () => steerListeners.delete(listener);
+    },
+    close() {
+      stream.removeListener('data', onData);
+      stream.removeListener('end', onClose);
+      stream.removeListener('close', onClose);
+      onClose();
+    }
+  };
+}
+
+async function readFirstLineAndAttach(stream = process.stdin) {
+  if (!stream || stream.isTTY) return { request: {}, restStream: null };
+  stream.setEncoding?.('utf8');
+  return await new Promise((resolveReq, rejectReq) => {
+    let raw = '';
+    const cleanup = () => {
+      stream.removeListener('data', onData);
+      stream.removeListener('end', onEnd);
+      stream.removeListener('error', onError);
+    };
+    const finishLine = (line, remainder) => {
+      cleanup();
+      const trimmed = line.trim();
+      if (!trimmed) {
+        resolveReq({ request: {}, remainder: '' });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          resolveReq({ request: parsed, remainder });
+          return;
+        }
+      } catch {}
+      rejectReq(codedError('invalid-request', 'Invalid adapter request JSON'));
+    };
+    const onData = chunk => {
+      raw += String(chunk);
+      if (Buffer.byteLength(raw, 'utf8') > MAX_REQUEST_BYTES) {
+        cleanup();
+        rejectReq(codedError('request-too-large', 'Adapter request exceeded the input limit'));
+        return;
+      }
+      const nl = raw.indexOf('\n');
+      if (nl !== -1) finishLine(raw.slice(0, nl), raw.slice(nl + 1));
+    };
+    const onEnd = () => finishLine(raw, '');
+    const onError = err => { cleanup(); rejectReq(err); };
+    stream.on('data', onData);
+    stream.once('end', onEnd);
+    stream.once('error', onError);
+  });
+}
+
 function isDirectRun() {
   if (!process.argv[1]) return false;
   try {
@@ -1025,8 +1151,16 @@ function isDirectRun() {
 async function main(argv = process.argv) {
   const argvAction = cleanString(argv[2]).toLowerCase();
   let request = {};
+  let control = null;
+  let remainder = '';
   try {
-    request = await readAdapterRequest(process.stdin);
+    if (argvAction === 'run') {
+      const first = await readFirstLineAndAttach(process.stdin);
+      request = first.request;
+      remainder = first.remainder || '';
+    } else {
+      request = await readAdapterRequest(process.stdin);
+    }
   } catch (error) {
     if (argvAction !== 'probe') {
       writeJsonLine(process.stdout, {
@@ -1041,11 +1175,25 @@ async function main(argv = process.argv) {
   }
 
   const action = argvAction || cleanString(request.action).toLowerCase();
-  const outcome = await handleAdapterRequest(
-    { ...request, action },
-    { env: process.env, stdout: process.stdout, stderr: process.stderr, action }
-  );
-  return Number.isInteger(outcome.exitCode) ? outcome.exitCode : 0;
+  if (action === 'run' && process.stdin && !process.stdin.isTTY) {
+    control = createInteractiveControlChannel(process.stdin, event => writeJsonLine(process.stdout, event));
+    if (remainder) process.stdin.emit('data', remainder);
+  }
+  try {
+    const outcome = await handleAdapterRequest(
+      { ...request, action },
+      {
+        env: process.env,
+        stdout: process.stdout,
+        stderr: process.stderr,
+        action,
+        ...(control ? { askQuestion: control.askQuestion, registerSteer: control.registerSteer } : {})
+      }
+    );
+    return Number.isInteger(outcome.exitCode) ? outcome.exitCode : 0;
+  } finally {
+    control?.close();
+  }
 }
 
 if (isDirectRun()) {
