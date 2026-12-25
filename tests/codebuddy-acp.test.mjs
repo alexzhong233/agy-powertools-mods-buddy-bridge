@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -94,6 +94,54 @@ test('buildAcpPromptBlocks encodes base64, data URL, and file images while block
     () => buildAcpPromptBlocks('bad', [{ path: '~/.ssh/id_rsa' }], { cwd: ws, home: ws }),
     err => err.code === 'permission-denied'
   );
+});
+
+test('buildAcpPromptBlocks accepts plain string paths and Antigravity .user_uploaded raster images while blocking escapes', () => {
+  const home = makeTempDir('img-home');
+  const ws = makeTempDir('img-ws2');
+  const plainPath = join(ws, 'plain.jpg');
+  writeFileSync(plainPath, Buffer.from('fakejpg'));
+
+  const uploadedDir = join(home, '.gemini', 'antigravity', 'brain', 'conv-123', '.user_uploaded');
+  mkdirSync(uploadedDir, { recursive: true });
+  const uploadedPng = join(uploadedDir, 'media_1.png');
+  writeFileSync(uploadedPng, Buffer.from('uploadedpng'));
+  const uploadedSvg = join(uploadedDir, 'media_bad.svg');
+  writeFileSync(uploadedSvg, Buffer.from('<svg></svg>'));
+
+  const otherGeminiDir = join(home, '.gemini', 'antigravity', 'settings');
+  mkdirSync(otherGeminiDir, { recursive: true });
+  const otherGeminiPng = join(otherGeminiDir, 'secret.png');
+  writeFileSync(otherGeminiPng, Buffer.from('secret'));
+
+  const sshDir = join(home, '.ssh');
+  mkdirSync(sshDir, { recursive: true });
+  const sshKey = join(sshDir, 'id_rsa');
+  writeFileSync(sshKey, 'PRIVATE KEY');
+  const symlinkPng = join(uploadedDir, 'escape.png');
+  symlinkSync(sshKey, symlinkPng);
+
+  const blocks = buildAcpPromptBlocks('check', [
+    plainPath,
+    uploadedPng,
+    { path: '~/.gemini/antigravity/brain/conv-123/.user_uploaded/media_1.png' }
+  ], { cwd: ws, home });
+
+  assert.equal(blocks.length, 4);
+  assert.deepEqual(blocks[1], { type: 'image', mimeType: 'image/jpeg', data: Buffer.from('fakejpg').toString('base64') });
+  assert.deepEqual(blocks[2], { type: 'image', mimeType: 'image/png', data: Buffer.from('uploadedpng').toString('base64') });
+  assert.deepEqual(blocks[3], { type: 'image', mimeType: 'image/png', data: Buffer.from('uploadedpng').toString('base64') });
+
+  for (const blockedPath of [uploadedSvg, otherGeminiPng, symlinkPng, sshKey]) {
+    assert.throws(
+      () => buildAcpPromptBlocks('bad', [{ path: blockedPath }], { cwd: ws, home }),
+      err => err.code === 'permission-denied'
+    );
+    assert.throws(
+      () => buildAcpPromptBlocks('bad', [blockedPath], { cwd: ws, home }),
+      err => err.code === 'permission-denied'
+    );
+  }
 });
 
 test('evaluateAcpPermission enforces safety guard and 4-tier workspace boundaries', () => {
@@ -255,4 +303,56 @@ rl.on('line', line => {
   assert.equal(result.contextWindow, 128000);
   assert.equal(snapshots.some(s => s.steps.some(st => st.thinking === 'thinking...')), true);
   assert.equal(snapshots.some(s => s.steps.some(st => st.toolCalls?.[0]?.status === 'completed')), true);
+});
+
+test('runCodebuddyAcpExec handles real codebuddy usage_update used/size and _meta requestModelId', async () => {
+  const ws = makeTempDir('usage-ws');
+  const mockBin = join(makeTempDir('usage-bin'), 'codebuddy');
+  writeExecutable(mockBin, `
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+const sessionId = 'acp_sess_usage';
+
+rl.on('line', line => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const msg = JSON.parse(trimmed);
+  if (msg.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+        _meta: { 'codebuddy.ai': { imageLocalPath: true } }
+      }
+    });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId } });
+  } else if (msg.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: 'usage_update',
+          used: 4321,
+          size: 300000,
+          _meta: { 'codebuddy.ai/requestModelId': 'hy4.1-flash' }
+        }
+      }
+    });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OK' } } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+
+  const result = await runCodebuddyAcpExec({ binPath: mockBin, prompt: 'ping', cwd: ws, home: ws });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.resolvedModel, 'hy4.1-flash');
+  assert.equal(result.lastInputTokens, 4321);
+  assert.equal(result.contextWindow, 300000);
 });

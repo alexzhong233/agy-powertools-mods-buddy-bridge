@@ -5,9 +5,10 @@
 ## 功能
 
 - **原生子智能体双后端**：以 `subagent-adapter.json`（schemaVersion 1，`defaultModel: codebuddy/default`）注册，由 `adapter.mjs` 承接 Powertools 原生子智能体面板与官方 MCP 端点（`mod:buddy-bridge::default` / `mod:buddy-bridge::<model>`）；同时探测 `codebuddy`（`codebuddy/default`、`codebuddy/<slug>`）与 `opencode`（`opencode/default`、`opencode/<provider/model>`），任一 CLI 可用即可用。
-- **按模型路由**：`opencode` / `opencode/*` 走 OpenCode CLI（`opencode run --format json`，支持 `--session` 恢复、`workspace-exec`/`full-access` 传 `--auto`）；`codebuddy/*` 与旧版无前缀 slug 走 CodeBuddy CLI（自动剥离 `codebuddy/` 前缀）。
+- **按模型路由**：`codebuddy/*` 与旧版无前缀 slug 走 CodeBuddy ACP stdio（`codebuddy --acp --acp-transport stdio`，自动剥离 `codebuddy/` 前缀）；`opencode` / `opencode/*` 走 OpenCode CLI（`opencode run --format json`，支持 `--session` 恢复、`workspace-exec`/`full-access` 传 `--auto`）。
+- **ACP 图片与实时纠偏**：声明 `capabilities.images: true` 与 `capabilities.steering: true`。支持 base64、data URL 及本地图片路径（含 Antigravity 用户上传目录 `~/.gemini/antigravity/brain/<id>/.user_uploaded/` 下的光栅图片白名单，拦截符号链接逃逸）；运行中支持 `steer` 触发 `session/cancel` 后续接新指令，并将 `session/request_permission` 中的待审批请求转发为 `question` / `question_reply`。
 - **四档权限**：`read-only`（只读白名单）、`workspace-write`（工作区越界守护 + 禁用 Shell）、`workspace-exec`（`--permission-mode auto` 自动风控审核 + 工作区写路径越界守护）、`full-access`（`bypassPermissions`，保留 HIGH/CRITICAL 硬拦截）。
-- **安全守护**：敏感路径（`.git/hooks`、`.git/config`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.gemini/antigravity`、`.env`/`.env.*`）与高危命令（`sudo`、`git branch -D`、`curl/wget ... | sh/bash/zsh/iex`、全局 `npm/pnpm/yarn -g`）会被拦截并显式输出 `permission-denied` 错误事件与非 0 退出码，绝不静默伪成功。
+- **安全守护**：敏感路径（`.git/hooks`、`.git/config`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.gemini/antigravity`（仅图片附件读取放行 `brain/<id>/.user_uploaded/` 下的 `.png/.jpg/.jpeg/.webp/.gif` 非符号链接文件）、`.env`/`.env.*`）与高危命令（`sudo`、`git branch -D`、`curl/wget ... | sh/bash/zsh/iex`、全局 `npm/pnpm/yarn -g`）会被拦截并显式输出 `permission-denied` 错误事件与非 0 退出码，绝不静默伪成功。
 - **Companion Quota**：声明 `capabilities.quota: true`，支持 `action: "quota"` 返回月度额度 pill（`remainingFraction`、`usedCredits`、`totalCredits`、`resetsAt`、`detail`、`tone`）。
 - **持久化探测缓存**：探测到的模型目录写入 `plugin_data/agy-powertools-mods-buddy-bridge/probe-cache.json`（60s TTL），并在 `probe` 与 `run` 成功后刷新。
 - **模型积分倍率**：模型目录优先读取本地 storage 元数据，缺失时用内置倍率映射补齐 `description`（如 `x0.00 credits`、`x0.11 credits`、`x0.33 credits`、`x0.69 credits`）。
@@ -29,7 +30,7 @@ Node.js **>= 22.13**。Windows 上可来自 PATH 中的 `node`，或 `%APPDATA%\
 
 ## 安装
 
-插件安装到 `~/.gemini/config/plugins/agy-powertools-mods-buddy-bridge/`，并在 `~/.gemini/config/config.json` 中仅写入 `plugins["agy-powertools-mods-buddy-bridge"] = { "enabled": true }`。安装会复制 `subagent-adapter.json`、`adapter.mjs`、`lib/*.mjs`（含 `safety-guard`、`probe-cache`、`opencode-bridge`）与 Sidecar 等运行时文件。
+插件安装到 `~/.gemini/config/plugins/agy-powertools-mods-buddy-bridge/`，并在 `~/.gemini/config/config.json` 中仅写入 `plugins["agy-powertools-mods-buddy-bridge"] = { "enabled": true }`。安装会复制 `subagent-adapter.json`、`adapter.mjs`、`lib/*.mjs`（含 `codebuddy-acp`、`safety-guard`、`probe-cache`、`opencode-bridge`）与 Sidecar 等运行时文件。
 
 ### Windows (PowerShell)
 

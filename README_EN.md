@@ -5,9 +5,10 @@ An independent companion mod (adapter id `buddy-bridge`, v0.2.4): it bridges the
 ## Features
 
 - **Native dual-backend subagent**: registered via `subagent-adapter.json` (schemaVersion 1, `defaultModel: codebuddy/default`) and served by `adapter.mjs`, exposed in Powertools' native Subagents panel and official MCP endpoints (`mod:buddy-bridge::default` / `mod:buddy-bridge::<model>`); probes both `codebuddy` (`codebuddy/default`, `codebuddy/<slug>`) and `opencode` (`opencode/default`, `opencode/<provider/model>`), and is available when either CLI is usable.
-- **Per-model routing**: `opencode` / `opencode/*` run the OpenCode CLI (`opencode run --format json`, `--session` resume, `--auto` for `workspace-exec`/`full-access`); `codebuddy/*` and legacy unprefixed slugs route to the CodeBuddy CLI with the `codebuddy/` prefix stripped automatically.
+- **Per-model routing**: `codebuddy/*` and legacy unprefixed slugs run CodeBuddy over ACP stdio (`codebuddy --acp --acp-transport stdio`, with the `codebuddy/` prefix stripped automatically); `opencode` / `opencode/*` run the OpenCode CLI (`opencode run --format json`, `--session` resume, `--auto` for `workspace-exec`/`full-access`).
+- **ACP images & live steering**: declares `capabilities.images: true` and `capabilities.steering: true`. Supports base64, data URL, and local image paths (including an allowlist for raster images inside `~/.gemini/antigravity/brain/<id>/.user_uploaded/` with symlink-escape rejection); supports mid-run `steer` via `session/cancel` followed by continuation, and forwards ambiguous `session/request_permission` prompts as `question` / `question_reply`.
 - **Four permission tiers**: `read-only` (read-only allowlist), `workspace-write` (workspace boundary guard, shell tools disabled), `workspace-exec` (`--permission-mode auto` security reviewer + workspace write-path boundary guard), and `full-access` (`bypassPermissions` while keeping CodeBuddy's HIGH/CRITICAL guard).
-- **Safety guard**: sensitive paths (`.git/hooks`, `.git/config`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.gemini/antigravity`, `.env`/`.env.*`) and high-risk commands (`sudo`, `git branch -D`, `curl/wget ... | sh/bash/zsh/iex`, global `npm/pnpm/yarn -g`) are blocked with an explicit `permission-denied` error event and non-zero exit code — never a silent fake success.
+- **Safety guard**: sensitive paths (`.git/hooks`, `.git/config`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.gemini/antigravity` (read-only raster image attachments under `brain/<id>/.user_uploaded/` are allowed without symlinks), `.env`/`.env.*`) and high-risk commands (`sudo`, `git branch -D`, `curl/wget ... | sh/bash/zsh/iex`, global `npm/pnpm/yarn -g`) are blocked with an explicit `permission-denied` error event and non-zero exit code — never a silent fake success.
 - **Companion quota**: declares `capabilities.quota: true` and serves `action: "quota"` with a monthly quota pill (`remainingFraction`, `usedCredits`, `totalCredits`, `resetsAt`, `detail`, `tone`).
 - **Persistent probe cache**: probed model catalogs are cached at `plugin_data/agy-powertools-mods-buddy-bridge/probe-cache.json` (60s TTL) and refreshed after `probe` and successful `run` calls.
 - **Model credit multipliers**: model catalog entries prefer local storage metadata and fall back to a built-in multiplier map for `description` (e.g. `x0.00 credits`, `x0.11 credits`, `x0.33 credits`, `x0.69 credits`).
@@ -29,7 +30,7 @@ Node.js **>= 22.13**. On Windows this can come from `node` on PATH or from `%APP
 
 ## Install
 
-The plugin is copied to `~/.gemini/config/plugins/agy-powertools-mods-buddy-bridge/`, and only `plugins["agy-powertools-mods-buddy-bridge"] = { "enabled": true }` is written into `~/.gemini/config/config.json`. Installation copies runtime files including `subagent-adapter.json`, `adapter.mjs`, `lib/*.mjs` (including `safety-guard`, `probe-cache`, `opencode-bridge`), and the Sidecar.
+The plugin is copied to `~/.gemini/config/plugins/agy-powertools-mods-buddy-bridge/`, and only `plugins["agy-powertools-mods-buddy-bridge"] = { "enabled": true }` is written into `~/.gemini/config/config.json`. Installation copies runtime files including `subagent-adapter.json`, `adapter.mjs`, `lib/*.mjs` (including `codebuddy-acp`, `safety-guard`, `probe-cache`, `opencode-bridge`), and the Sidecar.
 
 ### Windows (PowerShell)
 
