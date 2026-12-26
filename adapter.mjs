@@ -2,7 +2,6 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** @author zhongzhaorui */
 import {
   detectCodebuddyBinary,
   listCodebuddyModels,
@@ -884,7 +883,6 @@ export async function runExecAction(request = {}, context = {}) {
         emit: event => {
           try { emit(event); } catch {}
         },
-        askQuestion: ctx.askQuestion,
         registerSteer: ctx.registerSteer,
         home,
         env
@@ -1190,6 +1188,8 @@ function createInteractiveControlChannel(stream, emit) {
       stream.removeListener('data', onData);
       stream.removeListener('end', onClose);
       stream.removeListener('close', onClose);
+      try { stream.pause?.(); } catch {}
+      try { stream.unref?.(); } catch {}
       onClose();
     }
   };
@@ -1299,7 +1299,13 @@ async function main(argv = process.argv) {
 if (isDirectRun()) {
   main()
     .then(exitCode => {
-      if (exitCode) process.exitCode = exitCode;
+      const code = Number.isInteger(exitCode) ? exitCode : 0;
+      process.exitCode = code;
+      if (process.stdout?.writableNeedDrain) {
+        process.stdout.once('drain', () => process.exit(code));
+      } else {
+        process.exit(code);
+      }
     })
     .catch(error => {
       writeJsonLine(process.stdout, {
@@ -1308,5 +1314,6 @@ if (isDirectRun()) {
         message: cleanLabel(redactSecrets(error?.message || error)) || 'Adapter failed'
       });
       process.exitCode = 1;
+      process.exit(1);
     });
 }

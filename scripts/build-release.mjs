@@ -1,5 +1,4 @@
 /**
- * @author zhongzhaorui
  */
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';

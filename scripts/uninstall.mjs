@@ -1,4 +1,3 @@
-/** @author zhongzhaorui */
 import { homedir } from 'node:os';
 import { uninstallPlugin, PLUGIN_ID } from '../lib/lifecycle.mjs';
 
