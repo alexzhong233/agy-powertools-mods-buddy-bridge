@@ -109,7 +109,7 @@ else if (args[0] === 'run') {
   console.log(JSON.stringify({ type: 'tool', sessionID: 'ses_adapter_1', part: { type: 'tool', tool: 'read', callID: 'call_1', state: { status: 'completed', input: { filePath: 'src/app.js' }, output: 'ok' } } }));
   console.log(JSON.stringify({ type: 'text', sessionID: 'ses_adapter_1', part: { type: 'text', id: 't1', text: 'OC answer' } }));
   console.log(JSON.stringify({ type: 'step_finish', sessionID: 'ses_adapter_1', part: { type: 'step-finish', reason: 'stop', tokens: { input: 10, output: 5 } } }));
-} else { process.exitCode = 1; }
+} else { console.error('Unknown command: ' + args[0]); process.exitCode = 1; }
 `);
   }
   const winSys32 = `${process.env.SystemRoot || 'C:\\Windows'}\\System32`;

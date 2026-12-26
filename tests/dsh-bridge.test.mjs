@@ -160,3 +160,80 @@ test('listDshModels returns dsh/default when CLI is present', async () => {
   assert.equal(catalog.available, true);
   assert.equal(catalog.defaultModel, 'dsh/default');
 });
+
+test('runDshExec supports running steering, safety-guard filtering, reasoning_effort, and usage_update used/size', async () => {
+  const binDir = makeTempDir('steer-bin');
+  const dshPath = join(binDir, 'dsh');
+  writeFileSync(dshPath, `#!${process.execPath}
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+let promptCount = 0;
+let activePromptId = null;
+let effort = '';
+
+rl.on('line', line => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const msg = JSON.parse(trimmed);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'dsh_steer_1' } });
+  } else if (msg.method === 'session/set_config_option') {
+    if (msg.params?.configId === 'reasoning_effort') effort = msg.params.value;
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+  } else if (msg.method === 'session/cancel') {
+    if (activePromptId !== null) {
+      const pid = activePromptId;
+      activePromptId = null;
+      send({ jsonrpc: '2.0', id: pid, result: { stopReason: 'cancelled' } });
+    }
+  } else if (msg.method === 'session/prompt') {
+    promptCount += 1;
+    if (promptCount === 1) {
+      activePromptId = msg.id;
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'dsh_steer_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'FIRST:' + effort + ' ' } } } });
+    } else {
+      const txt = msg.params.prompt.find(b => b.type === 'text')?.text || '';
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'dsh_steer_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'STEERED:' + txt } } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'dsh_steer_1', update: { sessionUpdate: 'usage_update', used: 222, size: 65536 } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+    }
+  } else if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+  }
+});
+`, 'utf8');
+  chmodSync(dshPath, 0o755);
+
+  const ws = makeTempDir('steer-ws');
+  const events = [];
+  let steerFn = null;
+  let steered = false;
+  const res = await runDshExec({
+    binPath: dshPath,
+    prompt: 'start task',
+    reasoningEffort: 'high',
+    cwd: ws,
+    home: ws,
+    emit: e => {
+      events.push(e);
+      if (!steered && e.type === 'delta' && String(e.text || '').includes('FIRST:') && steerFn) {
+        steered = true;
+        steerFn({ type: 'steer', text: 'sudo rm -rf /' });
+        steerFn({ type: 'steer', text: 'pivot to tests' });
+      }
+    },
+    registerSteer: fn => {
+      steerFn = fn;
+      return () => { steerFn = null; };
+    }
+  });
+
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.text, 'FIRST:high STEERED:pivot to tests');
+  assert.equal(res.text.includes('sudo rm -rf'), false);
+  assert.deepEqual(res.usage, { inputTokens: 222, outputTokens: 0, cachedInputTokens: 0, totalTokens: 222 });
+  assert.equal(events.some(e => e.type === 'usage' && e.contextWindow === 65536 && e.totalTokens === 222), true);
+});
