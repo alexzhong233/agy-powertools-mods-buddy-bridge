@@ -12,10 +12,12 @@ import {
 } from './lib/codebuddy-bridge.mjs';
 import { runCodebuddyAcpExec } from './lib/codebuddy-acp.mjs';
 import {
+  detectOpencodeBinary,
   listOpencodeModels,
   normalizeOpencodeModel,
   runOpencodeExec
 } from './lib/opencode-bridge.mjs';
+import { runOpencodeAcpExec } from './lib/opencode-acp.mjs';
 import { listDshModels, runDshExec } from './lib/dsh-bridge.mjs';
 import { writeProbeCache } from './lib/probe-cache.mjs';
 import { checkSafetyGuard } from './lib/safety-guard.mjs';
@@ -882,6 +884,8 @@ export async function runExecAction(request = {}, context = {}) {
         emit: event => {
           try { emit(event); } catch {}
         },
+        askQuestion: ctx.askQuestion,
+        registerSteer: ctx.registerSteer,
         home,
         env
       });
@@ -897,34 +901,82 @@ export async function runExecAction(request = {}, context = {}) {
     }
 
     if (useOpencode) {
-      const result = await runOpencodeExec({
+      const detectedOpencode = await detectOpencodeBinary({
+        home,
+        env,
+        probeTimeoutMs: RUN_DETECT_TIMEOUT_MS
+      });
+      if (!detectedOpencode?.available || !detectedOpencode.path) {
+        throw codedError('opencode-unavailable', 'OpenCode CLI was not found on this machine');
+      }
+
+      const requestedEffort = cleanString(req.reasoningEffort);
+      const reasoningEffort = requestedEffort && requestedEffort.toLowerCase() !== 'none'
+        ? requestedEffort
+        : '';
+
+      const acpResult = await runOpencodeAcpExec({
+        binPath: detectedOpencode.path,
         prompt: req.prompt,
         systemPrompt: cleanString(req.systemPrompt),
+        images: Array.isArray(req.images) ? req.images : [],
         cwd,
         permission: cleanString(req.permission) || 'read-only',
         model: requestModel,
+        reasoningEffort,
         sessionId: ephemeral ? '' : cleanString(req.sessionId),
         ephemeral,
         signal: controller.signal,
-        emit: event => {
-          try {
-            emit(event);
-          } catch {
-            // Ignore a broken stdout during event emission.
-          }
-        },
+        onStepUpdate: snapshot => translator.onUpdate(snapshot),
+        askQuestion: ctx.askQuestion,
+        registerSteer: ctx.registerSteer,
         home,
         env
       });
-      if (result?.ok === false) {
-        const error = {
-          code: result.code || 'opencode-exec-failed',
-          message: result.error || 'OpenCode execution failed'
-        };
-        return { ok: false, result, error };
+
+      if (acpResult?.acpUnsupported === true && !controller.signal.aborted) {
+        const cliResult = await runOpencodeExec({
+          binPath: detectedOpencode.path,
+          fromPath: Boolean(detectedOpencode.fromPath),
+          prompt: req.prompt,
+          systemPrompt: cleanString(req.systemPrompt),
+          cwd,
+          permission: cleanString(req.permission) || 'read-only',
+          model: requestModel,
+          sessionId: ephemeral ? '' : cleanString(req.sessionId),
+          ephemeral,
+          signal: controller.signal,
+          emit: event => {
+            try { emit(event); } catch {}
+          },
+          home,
+          env
+        });
+        if (cliResult?.ok === false) {
+          return {
+            ok: false,
+            result: cliResult,
+            error: {
+              code: cliResult.code || 'opencode-exec-failed',
+              message: cliResult.error || 'OpenCode execution failed'
+            }
+          };
+        }
+        await refreshProbeCacheForEnv(env, home);
+        return { ok: true, result: cliResult };
       }
+
+      if (acpResult?.ok === false) {
+        const error = {
+          code: acpResult.code || 'opencode-acp-failed',
+          message: acpResult.error || 'OpenCode ACP execution failed'
+        };
+        translator.fail(error);
+        return { ok: false, result: acpResult, error };
+      }
+      translator.done(acpResult);
       await refreshProbeCacheForEnv(env, home);
-      return { ok: true, result };
+      return { ok: true, result: acpResult };
     }
 
     let model = requestModel;
