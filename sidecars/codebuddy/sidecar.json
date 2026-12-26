@@ -4,7 +4,7 @@
     "main.mjs"
   ],
   "env": {
-    "AGY_CODEBUDDY_MOD_VERSION": "0.2.4",
+    "AGY_CODEBUDDY_MOD_VERSION": "0.2.6",
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",

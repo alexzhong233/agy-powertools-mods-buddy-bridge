@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import * as codebuddyServiceModule from '../../lib/codebuddy-service.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 import { createTopBarPin } from '../../lib/cdp-pin.mjs';
+import { createSidebarCacheTint } from '../../lib/cdp-cache-tint.mjs';
 
 const createCodebuddyService = typeof codebuddyServiceModule.default === 'function'
   ? codebuddyServiceModule.default
@@ -81,12 +82,16 @@ async function startCodebuddySidecar() {
   console.log(`[codebuddy] sidecar web UI listening on http://127.0.0.1:${listeningPort}`);
 
   const topBarPin = createTopBarPin({ port: listeningPort, token, version, env });
-  const initialPinEnabled = service.settings?.get?.()?.pinTopBar !== false;
-  if (initialPinEnabled) topBarPin.start();
+  const sidebarCacheTint = createSidebarCacheTint({ version, env });
+  const initialSettings = service.settings?.get?.() || {};
+  if (initialSettings.pinTopBar !== false) topBarPin.start();
+  if (initialSettings.sidebarCacheTint !== false) sidebarCacheTint.start();
   const unsubscribePin = typeof service.settings?.subscribe === 'function'
     ? service.settings.subscribe((next) => {
         if (next?.pinTopBar !== false) topBarPin.start();
         else void topBarPin.unmount();
+        if (next?.sidebarCacheTint !== false) sidebarCacheTint.start();
+        else void sidebarCacheTint.unmount();
       })
     : null;
 
@@ -97,6 +102,7 @@ async function startCodebuddySidecar() {
     shuttingDown = true;
     unsubscribePin?.();
     topBarPin.stop();
+    sidebarCacheTint.stop();
     console.log(`[codebuddy] received ${signal}; shutting down`);
 
     const forceExit = setTimeout(() => {
